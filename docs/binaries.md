@@ -1,5 +1,7 @@
 # Corpus Kit for Linux x86_64
 
+[Try FineWeb end to end](fineweb.md) with a small sample, a duplicate control and Parquet export.
+
 The archive includes two Rust executables, a Bash launcher, a shared-filesystem worker launcher and a synthetic Parquet sample. Use a modern glibc Linux distribution with Bash, coreutils and xxHash 0.8+ (`libxxhash.so.0`, Ubuntu package `libxxhash0`). The binaries require no Python packages. SIMD kernels select supported instructions at runtime.
 
 Download both files from the [same release](https://github.com/dongs0104/corpus-kit/releases). From their directory, run

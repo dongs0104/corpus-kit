@@ -4,6 +4,20 @@ CPU tools for preparing LLM pretraining data, from raw web text to Megatron inde
 
 **Decide which documents are duplicates once.** Then rerun export with a different evaluation set, exclusion list or sequence policy. The original Parquet files stay intact, and each removal has a reason you can inspect.
 
+## Start with FineWeb
+
+[Follow the FineWeb walkthrough](docs/fineweb.md) to download a small public sample, find duplicates and export the kept text. The walkthrough also tests a deliberate second copy and shows how to move to a shared filesystem.
+
+Already have FineWeb Parquet and the [Linux binaries](#download)? From the extracted directory, replace the input path and run
+
+```bash
+./corpus-kit dedup all --sources 'fineweb=/data/fineweb/*.parquet' \
+  --run runs/fineweb --profile marin --id-col id --threads 8
+./corpus-kit dedup status --run runs/fineweb
+```
+
+Read `runs/fineweb/summary.json` for counts and `runs/fineweb/out/fineweb/` for per-row decisions. For **training-ready Parquet**, follow the [pool preparation step](docs/fineweb.md#2-prepare-the-input) before running dedup.
+
 ## Download
 
 [Linux x86_64 release](https://github.com/dongs0104/corpus-kit/releases/latest) · [Binary quick start](docs/binaries.md) · [Multi-node operation and coverage](docs/coverage.md)

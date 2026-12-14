@@ -1,5 +1,7 @@
 # tierdata-rs dedup: how to run it, and how it decides
 
+[Try FineWeb end to end](../../docs/fineweb.md) with a small sample, a duplicate control and Parquet export.
+
 This page is the operator's guide to `tierdata-rs dedup` (cross-source exact + fuzzy dedup over parquet / JSON lines):
 how to run it on one host or many, the options worth changing, how to watch and resume a run, and, with diagrams, how
 the stages move data and how a cluster is decided. The option reference is in the
