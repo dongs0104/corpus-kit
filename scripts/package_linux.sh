@@ -26,6 +26,8 @@ cp docs/mixer.md "$pkg/MIXER.md"
 cp docs/experiments.md "$pkg/EXPERIMENTS.md"
 cp examples/canary_events.jsonl "$pkg/"
 "$pkg/corpus-kit" experiments export --help >/dev/null
+"$pkg/corpus-kit" mix index --help >/dev/null
+"$pkg/corpus-kit" mix route --help >/dev/null
 cp docs/profiles.md "$pkg/PROFILES.md"
 cp examples/compare_profiles.py "$pkg/"
 "$pkg/corpus-kit" dedup --help >/dev/null

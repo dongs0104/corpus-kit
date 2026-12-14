@@ -136,18 +136,20 @@ Add optional metrics and aggregate canary counts to the committed step log.
 See [TensorBoard export](experiments.md) for a four-step example and a
 comparison at equal token budgets.
 
-## Partition region counts across workers (source checkout)
+## Partition region counts across workers
 
-Build both Rust binaries from the same checkout. The optional `mix index` path
+From source, build `tierdata-rs` with `cargo build --release --locked --manifest-path tierdata-rs/Cargo.toml` and use `./scripts/corpus-kit` in the commands below.
+
+Use the v0.7.0 or later archive or build both Rust binaries from the same checkout. The optional `mix index` path
 keeps the existing Python text normalization, offsets and fastText scoring.
 It replaces the SQLite counts with Rust external sorting and replaces the
 SQLite seen set with one memory-mapped bit per repeated key.
 
 ```bash
-./scripts/corpus-kit mix index --input raw --out index --span-words 8 --min-chars 80 \
+./corpus-kit mix index --input raw --out index --span-words 8 --min-chars 80 \
     --partitions 16 --memory-mib 128
-./scripts/corpus-kit mix annotate --input raw --index index --out attrs
-./scripts/corpus-kit mix build --input raw --attributes attrs --out curated \
+./corpus-kit mix annotate --input raw --index index --out attrs
+./corpus-kit mix build --input raw --attributes attrs --out curated \
     --paragraph remove --span tag
 ```
 
@@ -167,14 +169,14 @@ array separately. Worker RSS also includes interpreter, Arrow and I/O buffers.
 Bloom positives always go through a full key lookup. Each index retains one
 sorted table per partition. Use a fresh index directory after changing inputs.
 
-## Reuse classifications and existing clusters (source checkout)
+## Reuse classifications and existing clusters
 
 Choose one routing method on the same rows used to compute the labels.
 
 ```bash
-./scripts/corpus-kit mix route --input curated/data --column topic --out routed
-./scripts/corpus-kit mix route --input curated/data --model classifier/model.bin --out classified
-./scripts/corpus-kit mix route --input raw --column cluster --pairs labels.jsonl --out clustered
+./corpus-kit mix route --input curated/data --column topic --out routed
+./corpus-kit mix route --input curated/data --model classifier/model.bin --out classified
+./corpus-kit mix route --input raw --column cluster --pairs labels.jsonl --out clustered
 ```
 
 The model route uses the top fastText class. The column route accepts a

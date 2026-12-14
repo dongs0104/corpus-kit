@@ -26,6 +26,8 @@ For standalone Parquet filtering, run `./corpus-kit export --help` and see the [
 
 ## Optional mixer
 
+Version 0.7 adds partitioned region counts (`mix index`), existing topic labels and fastText routing (`mix route`), and external weights for `mix plan`. See `MIXER.md` for examples.
+
 See [the mixer guide](https://github.com/dongs0104/corpus-kit/blob/main/docs/mixer.md) or `MIXER.md` in the archive for fastText, automatic blends and Slurm.
 
 ## Tokenize a directory and plan a blend

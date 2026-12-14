@@ -1,6 +1,6 @@
 [package]
 name = "pt-tok"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Parquet -> Megatron-LM indexed dataset (MMIDIDX .bin/.idx) tokenizer worker built on Hugging Face tokenizers"
 license = "Apache-2.0"

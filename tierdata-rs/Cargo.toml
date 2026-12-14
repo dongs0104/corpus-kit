@@ -1,6 +1,6 @@
 [package]
 name = "tierdata-rs"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Rust port of the tierdata L1 web-text filter (Python tierdata.l1/ops) + cross-source exact/MinHash dedup, on a shared-FS claim queue"
 license = "Apache-2.0"

@@ -8,7 +8,7 @@ CPU tools for preparing LLM pretraining data, from raw web text to Megatron inde
 
 [Run the mixer demo](docs/mixer.md) to train a fastText scorer, detect repeated paragraphs and spans, and build a capped blend from measured token counts. Export Megatron arguments and a portable launcher for local use or Slurm. The demo uses synthetic data and submits no jobs.
 
-[Partition repeated regions and route existing topic labels](docs/mixer.md#partition-region-counts-across-workers-source-checkout) with the optional mixer in a source checkout.
+[Partition repeated regions and route existing topic labels](docs/mixer.md#partition-region-counts-across-workers) with the v0.7.0 mixer in the Linux archive or a source checkout.
 
 [Compare training runs in TensorBoard](docs/experiments.md) with `corpus-kit experiments export` from the Linux archive or a source checkout. Export actual mixture fractions, losses and aggregate canary scores alongside a final evaluation JSON file.
 

@@ -12,7 +12,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / "scripts/corpus-kit"
+CLI = os.environ.get("CORPUS_KIT", ROOT / "scripts/corpus-kit")
 
 
 class RegionTest(unittest.TestCase):
