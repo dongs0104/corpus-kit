@@ -8,7 +8,7 @@ CPU tools for preparing LLM pretraining data, from raw web text to Megatron inde
 
 [Run the mixer demo](docs/mixer.md) to train a fastText scorer, detect repeated paragraphs and spans, and build a capped blend from measured token counts. Export Megatron arguments and a portable launcher for local use or Slurm. The demo uses synthetic data and submits no jobs.
 
-[Compare training runs in TensorBoard](docs/experiments.md) with `corpus-kit experiments export` from a source checkout. Export actual mixture fractions, losses and aggregate canary scores alongside a final evaluation JSON file.
+[Compare training runs in TensorBoard](docs/experiments.md) with `corpus-kit experiments export` from the Linux archive or a source checkout. Export actual mixture fractions, losses and aggregate canary scores alongside a final evaluation JSON file.
 
 With the Linux archive and a [blend YAML](docs/mixer.md#3-tokenize-and-allocate), run
 
@@ -47,7 +47,7 @@ cd corpus-kit-linux-x86_64
 ./corpus-kit dedup all --sources "demo=$PWD/sample.parquet" --run runs/demo --threads 2 --partitions 4
 ```
 
-The two compiled workers run without Python or Rust. The optional mixer uses Python 3.11+. The launcher includes `clean`, `dedup`, `decontam`, `export`, `tokenizer`, `tokenize`, `multinode` and `mix`.
+The two compiled workers run without Python or Rust. The optional mixer uses Python 3.11+. The launcher includes `clean`, `dedup`, `decontam`, `export`, `tokenizer`, `tokenize`, `multinode`, `mix` and `experiments`.
 
 ## Try the Python example from source
 

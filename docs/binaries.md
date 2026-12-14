@@ -18,13 +18,19 @@ cat runs/demo/summary.json
 Keep the directory together. You can put the extracted directory on PATH.
 `corpus-kit clean` runs `tierdata-rs l1`. The commands `dedup`, `decontam` and `export` pass their arguments to the corresponding [Rust commands](https://github.com/dongs0104/corpus-kit/blob/main/docs/reference.md).
 
+## Export results
+
+See `EXPERIMENTS.md` for TensorBoard and evaluation JSON. Install `tensorboard` in your Python environment to use `./corpus-kit experiments export`. Canary insertion and scoring are handled by the training pipeline.
+
+For standalone Parquet filtering, run `./corpus-kit export --help` and see the [paired export guide](https://github.com/dongs0104/corpus-kit/blob/main/docs/reference.md#export-arbitrary-parquet-columns).
+
 ## Optional mixer
 
 See [the mixer guide](https://github.com/dongs0104/corpus-kit/blob/main/docs/mixer.md) or `MIXER.md` in the archive for fastText, automatic blends and Slurm.
 
 ## Tokenize a directory and plan a blend
 
-The v0.5.1 launcher coordinates the included pt-tok binary with Python 3.11+. The [mixer guide](https://github.com/dongs0104/corpus-kit/blob/main/docs/mixer.md) shows how to automate this step across multiple sources.
+The launcher coordinates the included pt-tok binary with Python 3.11+. The [mixer guide](https://github.com/dongs0104/corpus-kit/blob/main/docs/mixer.md) shows how to automate this step across multiple sources.
 
 ```bash
 ./corpus-kit tokenizer --input sample.parquet --out runs/tokens \
