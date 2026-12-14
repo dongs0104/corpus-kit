@@ -85,6 +85,7 @@ def build(args):
         raise ValueError("Input shard set changed")
     totals = Counter()
     score_sum = 0.
+    outputs = {}
     with fresh(args.out) as stage, (stage / "audit.jsonl").open("w") as audit:
         db = sqlite3.connect(stage.parent / "seen.sqlite")
         db.execute("CREATE TABLE seen(kind TEXT,key TEXT,PRIMARY KEY(kind,key)) WITHOUT ROWID")
@@ -114,9 +115,10 @@ def build(args):
                             offset += 1
                     if kept:
                         writer.write_table(pa.Table.from_pylist(kept, schema=schema))
+            outputs[record["file"]] = dict(size=target.stat().st_size, rows=pq.ParquetFile(target).metadata.num_rows)
         db.close()
         n = totals["kept"] + totals["edited"]
-        summary = dict(rows_in=sum(totals.values()), rows_kept=n, outcomes=dict(totals),
+        summary = dict(outputs=outputs, rows_in=sum(totals.values()), rows_kept=n, outcomes=dict(totals),
                        attributes_sha256=digest(meta), model_sha256=config["model_sha256"],
                        mean_quality=score_sum/n if n and config["model_sha256"] else None,
                        policy={k: getattr(args, k) for k in ("min_quality", "paragraph", "span",

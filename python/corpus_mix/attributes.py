@@ -89,9 +89,14 @@ def annotate(args):
                 for batch in batches(path):
                     scores = [None] * len(batch)
                     if model is not None:
-                        labels, probs = model.predict([" ".join(r["text"].split()) for r in batch], k=-1)
-                        scores = [min(1., max(0., float(dict(zip(ls, ps)).get(args.label, 0.))))
-                                  for ls, ps in zip(labels, probs)]
+                        # Request native (probability, label) pairs. Some wheels return
+                        # repeated top scores in the batched NumPy array on NumPy 2.
+                        scores = []
+                        for r in batch:
+                            line = " ".join(r["text"].split()) + "\n"
+                            pairs = model.f.predict(line, -1, 0., "strict")
+                            prob = next((p for p, label in pairs if label == args.label), 0.)
+                            scores.append(min(1., max(0., prob)))
                     attrs = []
                     for row, score in zip(batch, scores):
                         matched = []

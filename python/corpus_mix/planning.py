@@ -95,6 +95,7 @@ def make_plan(path):
             raise ValueError("Expected nonempty source names")
         directory = (path.parent / spec["tokens"]).resolve()
         shards = {}
+        inputs = {}
         for manifest in sorted(directory.rglob("*.manifest.json")):
             m = json.loads(manifest.read_text())
             prefix = str(manifest.resolve()).removesuffix(".manifest.json")
@@ -102,6 +103,7 @@ def make_plan(path):
                 raise ValueError(f"Repeated prefix {prefix}")
             used.add(prefix)
             dtype = check_index(prefix, m)
+            inputs[Path(m["src"]).resolve()] = m["src_size"]
             if not m["tokens"]:
                 continue
             encoders.add((m["tokenizer_sha"], m["eod"], dtype))
@@ -120,7 +122,14 @@ def make_plan(path):
             if "quality_report" in spec:
                 report = path.parent / spec["quality_report"]
                 report_hash = digest(report)
-                quality = number(json.loads(report.read_text())["mean_quality"], "mean_quality")
+                stats = json.loads(report.read_text())
+                expected = {(report.parent / "data" / name).resolve(): part["size"]
+                            for name, part in stats["outputs"].items()}
+                if expected != inputs:
+                    raise ValueError(f"Quality report does not match token inputs for {name}")
+                if stats["mean_quality"] is None:
+                    raise ValueError("Score with fastText before using quality_report")
+                quality = number(stats["mean_quality"], "mean_quality")
                 if quality > 1:
                     raise ValueError("Quality must be in [0,1]")
             weights[name] = D(size)**alpha * quality * number(spec.get("multiplier", 1), "multiplier")

@@ -18,6 +18,10 @@ cat runs/demo/summary.json
 Keep the directory together. You can put the extracted directory on PATH.
 `corpus-kit clean` runs `tierdata-rs l1`. The commands `dedup`, `decontam` and `export` pass their arguments to the corresponding [Rust commands](https://github.com/dongs0104/corpus-kit/blob/main/docs/reference.md).
 
+## Optional mixer
+
+See [the mixer guide](https://github.com/dongs0104/corpus-kit/blob/main/docs/mixer.md) or `MIXER.md` in the archive for fastText, automatic blends and Slurm.
+
 ## Tokenize without Python
 
 Provide a local tokenizer and its end-of-document token. The packaged worker uses Hugging Face tokenizers. The optional gigatoken feature is available in source builds.

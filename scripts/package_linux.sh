@@ -19,6 +19,12 @@ for binary in tierdata-rs pt-tok; do
 done
 install -m755 scripts/corpus-kit tierdata-rs/scripts/dedup_multinode.sh "$pkg/"
 cp LICENSE NOTICE "$pkg/"
+mkdir -p "$pkg/python/corpus_mix"
+cp python/corpus_mix/*.py "$pkg/python/corpus_mix/"
+cp python/{requirements-mix.txt,pt_tokenize.py} "$pkg/python/"
+cp docs/mixer.md "$pkg/MIXER.md"
+cp examples/mix_demo.py "$pkg/"
+cp python/requirements.txt "$pkg/python/"
 cp docs/binaries.md "$pkg/GUIDE.md"
 cp examples/data/sample.parquet "$pkg/"
 echo "Corpus Kit $version" > "$pkg/VERSION"

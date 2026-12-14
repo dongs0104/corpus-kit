@@ -4,6 +4,10 @@ CPU tools for preparing LLM pretraining data, from raw web text to Megatron inde
 
 **Decide which documents are duplicates once.** Then rerun export with a different evaluation set, exclusion list or sequence policy. The original Parquet files stay intact, and each removal has a reason you can inspect.
 
+## Build a training plan
+
+[Run the mixer demo](docs/mixer.md) to train a fastText scorer, detect repeated paragraphs and spans, and build a capped blend from measured token counts. Export Megatron arguments and a portable launcher for local use or Slurm. The demo uses synthetic data and submits no jobs.
+
 ## Start with FineWeb
 
 [Follow the FineWeb walkthrough](docs/fineweb.md) to download a small public sample, find duplicates and export the kept text. The walkthrough also tests a deliberate second copy and shows how to move to a shared filesystem.
@@ -31,7 +35,7 @@ cd corpus-kit-linux-x86_64
 ./corpus-kit dedup all --sources "demo=$PWD/sample.parquet" --run runs/demo --threads 2 --partitions 4
 ```
 
-The packaged executables need neither Python nor Rust installed. The launcher includes `clean`, `dedup`, `decontam`, `export`, `tokenize` and `multinode`.
+The two compiled workers run without Python or Rust. The optional mixer uses Python 3.11+. The launcher includes `clean`, `dedup`, `decontam`, `export`, `tokenize` `multinode` and `mix`.
 
 ## Try the Python example from source
 

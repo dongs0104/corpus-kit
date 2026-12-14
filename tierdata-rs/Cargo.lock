@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "tierdata-rs"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "arrow",
  "flate2",
