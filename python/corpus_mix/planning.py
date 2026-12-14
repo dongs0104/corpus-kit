@@ -177,22 +177,28 @@ def validate(args):
     print("Plan matches the config, manifests and index sizes")
 
 
-def track(args):
-    cfg = json.loads(args.plan.read_text())
-    totals = {k: 0 for k in cfg["sources"]}
-    step = 0
-    with args.log.open() as f:
-        for line in f:
+def committed_steps(cfg, log, totals):
+    batch = cfg["seq_length"] * cfg["global_batch_size"]
+    with log.open() as stream:
+        for step, line in enumerate(stream, 1):
             row = json.loads(line)
-            if row["step"] != step+1 or step >= cfg["train_iters"]:
+            if type(row["step"]) is not int or row["step"] != step or step > cfg["train_iters"]:
                 raise ValueError("Expected consecutive committed steps starting at 1")
-            if sum(row["tokens"].values()) != cfg["seq_length"] * cfg["global_batch_size"]:
-                raise ValueError("Expected one complete global batch")
             for name, value in row["tokens"].items():
                 if name not in totals or type(value) is not int or value < 0:
                     raise ValueError("Invalid source or token count")
                 totals[name] += value
-            step += 1
+            if sum(row["tokens"].values()) != batch:
+                raise ValueError("Expected one complete global batch")
+            yield row
+
+
+def track(args):
+    cfg = json.loads(args.plan.read_text())
+    totals = {k: 0 for k in cfg["sources"]}
+    step = 0
+    for row in committed_steps(cfg, args.log, totals):
+        step = row["step"]
     result = {}
     for name, count in totals.items():
         s = cfg["sources"][name]

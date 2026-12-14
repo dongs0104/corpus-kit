@@ -1,0 +1,4 @@
+{"step":1,"tokens":{"science":44,"algebra":20},"metrics":{"loss":3.2},"canary":{"control":{"hits":0,"probes":10},"repeat":{"hits":1,"probes":10,"mean_logprob":-4.2}}}
+{"step":2,"tokens":{"science":44,"algebra":20},"metrics":{"loss":2.8}}
+{"step":3,"tokens":{"science":44,"algebra":20},"metrics":{"loss":2.5},"canary":{"control":{"hits":0,"probes":10},"repeat":{"hits":7,"probes":10,"mean_logprob":-1.1}}}
+{"step":4,"tokens":{"science":45,"algebra":19},"metrics":{"loss":2.4,"validation_loss":2.7},"canary":{"control":{"hits":0,"probes":10},"repeat":{"hits":5,"probes":10,"mean_logprob":-1.6}}}

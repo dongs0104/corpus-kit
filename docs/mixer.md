@@ -129,3 +129,9 @@ Have the trainer aggregate consumed tokens across data-parallel workers once per
 ```
 
 The report compares actual source token counts with planned amounts and flags exceeded exposure caps. It measures source-level epochs. Per-document repetition, model memory and factual retention require separate instrumentation.
+
+## Compare training runs
+
+Add optional metrics and aggregate canary counts to the committed step log.
+See [TensorBoard export](experiments.md) for a four-step example and a
+comparison at equal token budgets.

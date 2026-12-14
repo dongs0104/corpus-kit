@@ -23,6 +23,9 @@ mkdir -p "$pkg/python/corpus_mix"
 cp python/corpus_mix/*.py "$pkg/python/corpus_mix/"
 cp python/{requirements-mix.txt,pt_tokenize.py} "$pkg/python/"
 cp docs/mixer.md "$pkg/MIXER.md"
+cp docs/experiments.md "$pkg/EXPERIMENTS.md"
+cp examples/canary_events.jsonl "$pkg/"
+"$pkg/corpus-kit" experiments export --help >/dev/null
 cp docs/profiles.md "$pkg/PROFILES.md"
 cp examples/compare_profiles.py "$pkg/"
 "$pkg/corpus-kit" dedup --help >/dev/null
