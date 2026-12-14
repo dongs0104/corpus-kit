@@ -1,0 +1,16 @@
+agentic/marin-hero::davinci-dev%2Fctx-native
+agentic/marin-hero::massive_function_calling
+agentic/marin-hero::swe-rebench-contree
+longform/marin-hero::cp%2Fdata_provenance
+longform/nvidia__Nemotron-Pretraining-Legal-v1::Nemotron-Pretraining-Legal-GlobalCit
+science/marin-hero::biocollection%2Ffree_text_stream
+science/marin-hero::biocollection%2Finstruction_stream
+science/marin-hero::biocorpus
+science/marin-hero::dna%2Ffunctional-regions
+synthetic/nvidia__Nemotron-Pretraining-Specialized-v1.1::Nemotron-Pretraining-Code-Concepts
+synthetic/nvidia__Nemotron-Pretraining-Specialized-v1.1::Nemotron-Pretraining-Economics
+synthetic/nvidia__Nemotron-Pretraining-Specialized-v1.1::Nemotron-Pretraining-Formal-Logic
+synthetic/nvidia__Nemotron-Pretraining-Specialized-v1.1::Nemotron-Pretraining-Multiple-Choice
+synthetic/nvidia__Nemotron-Pretraining-Specialized-v1.2::Nemotron-Pretraining-Fact-Seeking
+synthetic/nvidia__Nemotron-Pretraining-Specialized-v1.2::Nemotron-Pretraining-Generative
+synthetic/nvidia__Nemotron-Pretraining-Specialized-v1.2::Nemotron-Pretraining-Multiple-Choice

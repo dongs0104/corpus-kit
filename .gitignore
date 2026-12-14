@@ -1,0 +1,19 @@
+# build
+pt-tok/target/
+tierdata-rs/target/
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+# local runs
+examples/out/
+examples/tokenizer/
+ray-logs/
+out/
+tok/
+*.tmp
+.*.tmp[0-9]*
+
+.venv/
+runs/
+.env

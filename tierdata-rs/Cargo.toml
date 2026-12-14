@@ -1,0 +1,24 @@
+[package]
+name = "tierdata-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of the tierdata L1 web-text filter (Python tierdata.l1/ops) + cross-source exact/MinHash dedup, on a shared-FS claim queue"
+license = "Apache-2.0"
+
+[dependencies]
+arrow = { version = "=60.2.0", default-features = false }
+parquet = { version = "=60.2.0", default-features = false, features = ["arrow", "zstd", "snap", "lz4", "brotli"] }
+rayon = "1.12"
+regex = "1.13"
+serde_json = { version = "1", features = ["preserve_order"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+zstd = { version = "0.14", default-features = false }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+half = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = 1

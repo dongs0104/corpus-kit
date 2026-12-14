@@ -1,0 +1,58 @@
+# Vendored copy of gigatoken v0.11.0 (github.com/marcelroed/gigatoken, commit cd5ee648, MIT).
+# Rust library only: no Python bindings (pyo3/numpy), no BPE trainer, Hub download behind the
+# optional `hub` feature. Changes from upstream are listed in PATCHES.md.
+[package]
+name = "gigatoken"
+version = "0.11.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "gigatoken_rs"
+path = "src/lib.rs"
+# no tests or benches in this copy (their fixtures and dev-dependencies are not vendored)
+test = false
+bench = false
+doctest = false
+
+[features]
+default = []
+# HF Hub file download (load_tokenizer::hub); pt-tok reads local tokenizer.json files only
+hub = ["dep:ureq"]
+
+[dependencies]
+itertools = "0.15"
+rayon = "1.11"
+rustc-hash = "2.1"
+memmap2 = { version = "0.9", features = ["stable_deref_trait"] }
+base64 = "0.22"
+icu = { version = "2.2", features = ["compiled_data"] }
+eyre = "0.6.12"
+sonic-rs = "0.5.8"
+memchr = "2.8.0"
+aho-corasick = "1.1"
+serde = { version = "1.0.228", features = ["derive"] }
+flate2 = "1.1"
+zstd = "0.13"
+spm_precompiled = "0.1.4"
+simdutf = "0.7.0"
+winnow = { version = "1", features = ["simd"] }
+parquet = { version = "60.2", default-features = false, features = [
+    "arrow",
+    "snap",
+    "zstd",
+    "flate2",
+    "lz4",
+    "brotli",
+    "flate2-rust_backend",
+] }
+arrow-array = "60.2"
+arrow-schema = "60.2"
+ureq = { version = "3.3.0", default-features = false, features = ["rustls"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[lints.rust]
+unused = "allow"

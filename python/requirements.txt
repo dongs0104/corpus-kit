@@ -1,0 +1,9 @@
+pyarrow>=14
+numpy
+tokenizers==0.23.2   # same version as the Rust crate: required for byte-identical output
+# optional:
+# ray[default]       # pt_tokenize_ray.py / multi-node
+# zstandard          # .jsonl.zst input
+# huggingface_hub    # examples (tokenizer download)
+# pytest             # tests
+# gigatoken==0.11.0  # --engine gigatoken (MIT, https://github.com/marcelroed/gigatoken; pulls in awkward)

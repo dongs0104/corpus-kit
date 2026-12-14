@@ -1,0 +1,33 @@
+[package]
+name = "pt-tok"
+version = "0.1.0"
+edition = "2021"
+description = "Parquet -> Megatron-LM indexed dataset (MMIDIDX .bin/.idx) tokenizer worker built on Hugging Face tokenizers"
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["tokenizer", "megatron", "parquet", "pretraining", "llm"]
+categories = ["command-line-utilities", "text-processing"]
+
+[dependencies]
+# Pinned to the same version as the Python `tokenizers` package used for the byte-identical check.
+tokenizers = "=0.23.2"
+parquet = { version = "60.2", default-features = false, features = ["arrow", "snap", "zstd", "lz4", "flate2", "flate2-rust_backend", "brotli"] }
+arrow-array = "60.2"
+arrow-schema = "60.2"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+mimalloc = { version = "0.1", default-features = false }
+# Optional encode engine (vendored, MIT). Needs nightly features (portable_simd): build with a nightly toolchain
+# or RUSTC_BOOTSTRAP=1, see README.md.
+gigatoken = { path = "../third_party/gigatoken", optional = true }
+
+[features]
+default = []
+gigatoken = ["dep:gigatoken"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
