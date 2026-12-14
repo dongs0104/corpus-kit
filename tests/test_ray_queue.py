@@ -68,6 +68,11 @@ def main(argv=None):
                 raise Fail(f"ray driver ({engine}) exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-3000:]}")
             if a.expect_nodes and json.loads(r.stdout.strip().splitlines()[-1])["nodes"] != a.expect_nodes:
                 raise Fail("unexpected Ray node count")
+            if a.expect_nodes:
+                reports = [json.loads(line) for line in r.stdout.splitlines() if line.startswith('{"host":')]
+                productive = {x["node_id"] for x in reports if x["tasks"] and not x["failed"]}
+                if len(productive) != a.expect_nodes:
+                    raise Fail(f"expected work on {a.expect_nodes} nodes, saw {reports}")
             for line in r.stdout.strip().splitlines():
                 if line.startswith(("gigatoken actors:", "pt-tok actors:")):
                     print(line)

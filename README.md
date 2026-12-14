@@ -61,6 +61,8 @@ The stages work independently. For example, use `export --input` to filter an ex
 - For larger runs, [share a run directory across workers](docs/reference.md#several-hosts). Resume with the same inputs and options. Use a new output directory when changing filters.
 - For tokenization, see the [Python driver](python/README.md) and [Rust worker](pt-tok/README.md). The [byte comparison test](tests/test_byte_identical.py) checks token IDs and indexed files against a Python reference.
 
+For live progress use `corpus-kit multinode status`. The [worker report](docs/coverage.md#inspect-participation-and-recovery) shows completed tasks, failures and peak memory by host and stage.
+
 ## Verify
 
 The Python example uses PyArrow for Parquet I/O. The full suite also uses NumPy for reference calculations. Install it with `python -m pip install numpy`, then run `bash scripts/verify_curation.sh`. It runs the Rust unit tests, the five-document example, export and Marin integration tests, and [multi-worker deduplication checks](tests/test_tierdata_dedup.sh). The fixtures require no external datasets. Install `datasketch` for optional MinHash reference comparisons.

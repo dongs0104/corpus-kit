@@ -25,3 +25,18 @@ This review tracks the scope of the first Linux release. The comparisons below a
 - [Export tests](../tests/test_export.py) cover filter order, stale claims, interrupted batches, shared workers and row alignment. [Marin tests](../tests/test_marin.py) cover profile behavior, evaluation metadata and decontamination.
 - With Ray installed and `PT_TOK_BIN` pointing to the Rust worker, run `python tests/test_two_ray_nodes.py`. This starts two logical nodes on one host and checks file identity and resume. It does not exercise separate physical machines.
 - Before a deployment, run [the shared-directory check](binaries.md#shared-filesystem). Compare a small multi-host run with a single-host baseline using `tierdata-rs/scripts/dedup_compare.py`. Inspect `stages.jsonl` for distinct hostnames. Test worker loss on disposable data. Shared filesystem behavior, network partitions and physical node failure remain deployment-specific.
+
+## Inspect participation and recovery
+
+Run the following from the checkout with the shared run directory mounted. The report uses only the Python standard library.
+
+```bash
+python3 scripts/worker_report.py /shared/runs/example
+python3 scripts/worker_report.py /shared/runs/example --json --min-hosts 2
+```
+
+The second command exits with status 1 if fewer than two distinct hostnames reported completed work. An idle process does not count. Container hostnames may differ even on one physical server. These are historical attempts, including retries, and worker seconds can overlap. For live claims use `tierdata-rs dedup status --run /shared/runs/example`.
+
+The [recovery check](../tests/test_worker_recovery.py) terminates its own temporary worker while it holds a map claim. It waits for stale-claim recovery, runs the remaining stages and compares the outputs with a clean run. It uses a short timeout on a local filesystem. Production timeouts must allow for heartbeat delays.
+
+The Ray driver reports the scheduled node ID, host, completed and failed tasks, tokens and timing for each actor. The two-node test requires both distinct node IDs to complete work and compares every output with the single-node baseline. An actor must report its tokenizer engine before receiving work.

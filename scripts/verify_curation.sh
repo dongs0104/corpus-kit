@@ -14,3 +14,4 @@ cargo test --release --locked --manifest-path tierdata-rs/Cargo.toml
 "$PYTHON" tests/test_export.py
 "$PYTHON" tests/test_marin.py
 bash tests/test_tierdata_dedup.sh
+"$PYTHON" tests/test_worker_recovery.py

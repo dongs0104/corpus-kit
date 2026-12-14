@@ -73,10 +73,13 @@ class NodeTok:
 
     def info(self):
         # pt-tok prints its engine after loading the tokenizer (gigatoken: after the code point scan, seconds)
-        if self.engine_arg:
-            self.engine_seen.wait(600)
+        # Auto mode also prints the engine asynchronously. Wait before reporting readiness.
+        if not self.engine_seen.wait(600):
+            raise RuntimeError(f"{self.host}: timed out waiting for pt-tok startup")
+        if self.engine_line is None:
+            raise RuntimeError(f"{self.host}: pt-tok exited before reporting its engine")
         return dict(host=self.host, threads=self.threads, engine=self.engine_arg or "default",
-                    pt_tok=self.engine_line or ("exited %s" % self.p.poll() if self.p.poll() is not None else None))
+                    pt_tok=self.engine_line)
 
     def run(self, t):
         ev = threading.Event()
@@ -159,6 +162,8 @@ def main():
     ap.add_argument("--inflight", type=int, default=2,
                     help="tasks queued per node; pt-tok (or the gigatoken actor) runs them concurrently")
     a = ap.parse_args()
+    if a.inflight < 1 or a.threads_per_node < 0 or a.nodes < 0:
+        ap.error("--inflight must be positive and --threads-per-node and --nodes must be nonnegative")
     a.out, a.max_docs = os.path.abspath(a.out), 0
     binary = P.find_pt_tok(a.pt_tok)
     if a.engine == "rust" and not binary:
@@ -184,6 +189,8 @@ def main():
     else:
         ray.init(address=a.address, log_to_driver=False)
     nodes = sorted((n for n in ray.nodes() if n["Alive"]), key=lambda n: n["NodeManagerAddress"])
+    if not nodes:
+        sys.exit("Ray has no live nodes")
     nodes = nodes[:a.nodes] if a.nodes else nodes
     cpus = [a.threads_per_node or max(1, int(x["Resources"].get("CPU", 1)) - a.reserve_cpus) for x in nodes]
     pin = lambda x: NodeAffinitySchedulingStrategy(node_id=x["NodeID"], soft=False)
@@ -219,7 +226,8 @@ def main():
         print("pt-tok actors: " + json.dumps(infos), flush=True)
     t0 = time.time()
     queue, running, fails, tok = list(todo), {}, 0, 0
-    stats = {k: dict(host=infos[k]["host"], threads=infos[k]["threads"], tasks=0, tokens=0, task_seconds=0.0, last_done=0.0)
+    stats = {k: dict(host=infos[k]["host"], node_id=nodes[k]["NodeID"], threads=infos[k]["threads"],
+                     tasks=0, failed=0, tokens=0, task_seconds=0.0, last_done=0.0)
              for k in range(len(actors))}
     for _ in range(a.inflight):          # fill every node's queue, round-robin
         for k, x in enumerate(actors):
@@ -231,6 +239,7 @@ def main():
         r = ray.get(ready[0])
         st = stats[k]
         if "error" in r:
+            st["failed"] += 1
             fails += 1; print(f"FAIL {t['prefix']}: {r['error']}", flush=True)
         else:
             st["tasks"] += 1; st["tokens"] += r["tokens"]; st["task_seconds"] += r["seconds"]; tok += r["tokens"]
