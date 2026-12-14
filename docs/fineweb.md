@@ -55,7 +55,10 @@ Look for `summary    done`. Inspect `$R/run/summary.json` for total counts. Each
 
 ## 4. Write and check the text
 
+Check the ID sequence before applying decisions. A same-length reorder can pass a row-count check. The [ID check](../scripts/check_decisions.py) reads only ID columns. It cannot detect edited text with unchanged IDs. If the check fails, rebuild the decisions from the exact pool you intend to export.
+
 ```bash
+python scripts/check_decisions.py "$R/pool" "$R/run/out/fineweb"
 "$CK" export --pool "$R/pool" --decisions "$R/run/out/fineweb" \
   --out "$R/kept" --batch 1 --threads 2 --seq-guard tag
 python scripts/check_export.py "$R/kept"
@@ -132,3 +135,4 @@ Start returns while workers run. Wait for `summary    done` before step 4. Check
 - [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) is English web data released under ODC-By 1.0. Credit the dataset when redistributing derived data. A single run across crawls introduces an additional global deduplication policy. Compare per-crawl counts and inspect removals before applying it to a full corpus.
 - [Marin's Datakit example](https://github.com/marin-community/marin/blob/a88760cfe1a6e9b77ca1592e9a0dda8d197d55f6/experiments/ferries/datakit_ferry.py) normalizes **FineWeb-Edu** before running its reference pipeline. Here we use the original FineWeb and the Corpus Kit Marin dedup profile. The two datasets and complete pipelines differ.
 - [OpenBMB Ultra-FineWeb](https://huggingface.co/datasets/openbmb/Ultra-FineWeb) separates basic cleaning and deduplication from [learned quality scoring](https://huggingface.co/openbmb/Ultra-FineWeb-classifier). Its published text column is `content`. For decisions only, use `--sources 'ultra:content=/data/ultra/*.parquet'` and omit `--id-col id`. The FineWeb converter expects the original schema. A keep flag records duplicate selection. Evaluate educational quality separately.
+- [AllenAI Dolma](https://github.com/allenai/dolma/blob/669f534823b08d266a8fff01f8a1c916a5a56576/docs/data-format.md) keeps documents and their attributes in matching order. Step 4 checks this alignment for FineWeb. [Dolma dedupe](https://github.com/allenai/dolma/blob/669f534823b08d266a8fff01f8a1c916a5a56576/docs/deduplication.md) can mark repeated paragraph spans using a Bloom filter. This example makes whole-document decisions and preserves the text of retained documents.
