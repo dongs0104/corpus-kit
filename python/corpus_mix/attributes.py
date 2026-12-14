@@ -1,4 +1,5 @@
 """Two-pass, single-writer annotation. Original Unicode offsets survive normalization."""
+from contextlib import ExitStack, closing
 import hashlib
 import json
 from pathlib import Path
@@ -68,24 +69,34 @@ def annotate(args):
             raise ValueError(f"Unknown quality label. Available: {model.labels}")
     if args.span_words < 0 or args.min_chars < 1:
         raise ValueError("Invalid span width or paragraph length")
-    with fresh(args.out) as stage:
-        db = sqlite3.connect(stage / "counts.sqlite")
-        db.execute("CREATE TABLE counts(kind TEXT, key TEXT, n INTEGER, PRIMARY KEY(kind,key)) WITHOUT ROWID")
-        records = []
-        for path in paths:
-            records.append(dict(file=str(path.relative_to(root)), sha256=digest(path)))
-            for batch in batches(path):
-                with db:
-                    db.executemany("INSERT INTO counts VALUES (?,?,1) ON CONFLICT DO UPDATE SET n=n+1",
-                                   ((kind, key) for row in batch for kind, _, _, key in
-                                    regions(row["text"], args.min_chars, args.span_words)))
-        counts = {kind: dict(unique=n, occurrences=total, repeated_keys=dup)
-                  for kind, n, total, dup in db.execute(
-                      "SELECT kind,count(*),sum(n),sum(n>1) FROM counts GROUP BY kind")}
+    with fresh(args.out) as stage, ExitStack() as stack:
+        index = None
+        schema = ATTRS
+        if args.index:
+            from .region_index import Index
+            index = Index(args.index, [str(p.relative_to(root)) for p in paths], stack)
+            args.min_chars, args.span_words = index.config["min_chars"], index.config["span_words"]
+            counts, records = index.counts, index.records
+            region = pa.struct([*REGION, ("slot", pa.int64())])
+            schema = ATTRS.set(3, pa.field("regions", pa.list_(region)))
+        else:
+            db = stack.enter_context(closing(sqlite3.connect(stage / "counts.sqlite")))
+            db.execute("CREATE TABLE counts(kind TEXT, key TEXT, n INTEGER, PRIMARY KEY(kind,key)) WITHOUT ROWID")
+            records = []
+            for path in paths:
+                records.append(dict(file=str(path.relative_to(root)), sha256=digest(path)))
+                for batch in batches(path):
+                    with db:
+                        db.executemany("INSERT INTO counts VALUES (?,?,1) ON CONFLICT DO UPDATE SET n=n+1",
+                                       ((kind, key) for row in batch for kind, _, _, key in
+                                        regions(row["text"], args.min_chars, args.span_words)))
+            counts = {kind: dict(unique=n, occurrences=total, repeated_keys=dup)
+                      for kind, n, total, dup in db.execute(
+                          "SELECT kind,count(*),sum(n),sum(n>1) FROM counts GROUP BY kind")}
         for path, record in zip(paths, records):
             target = stage / "parts" / record["file"]
             target.parent.mkdir(parents=True, exist_ok=True)
-            with pq.ParquetWriter(target, ATTRS, compression="zstd") as writer:
+            with pq.ParquetWriter(target, schema, compression="zstd") as writer:
                 for batch in batches(path):
                     scores = [None] * len(batch)
                     if model is not None:
@@ -101,17 +112,21 @@ def annotate(args):
                     for row, score in zip(batch, scores):
                         matched = []
                         for kind, start, end, key in regions(row["text"], args.min_chars, args.span_words):
-                            n, = db.execute("SELECT n FROM counts WHERE kind=? AND key=?", (kind, key)).fetchone()
+                            if index:
+                                n, slot = index.lookup(kind, key)
+                            else:
+                                n, = db.execute("SELECT n FROM counts WHERE kind=? AND key=?", (kind, key)).fetchone()
                             if n > 1:
                                 matched.append(dict(kind=kind, start=start, end=end, key=key, frequency=n))
+                                if index:
+                                    matched[-1]["slot"] = slot
                         attrs.append(dict(id=str(row["id"]), text_sha256=fingerprint(row["text"]),
                                           quality=score, regions=matched))
-                    writer.write_table(pa.Table.from_pylist(attrs, schema=ATTRS))
+                    writer.write_table(pa.Table.from_pylist(attrs, schema=schema))
             if digest(path) != record["sha256"]:
                 raise ValueError(f"Input changed during annotation: {path}")
             record["attributes_sha256"] = digest(target)
-        db.close()
-        write(stage / "attributes.json", dict(files=records, counts=counts, span_words=args.span_words,
+        write(stage / "attributes.json", dict(files=records, counts=counts, slots=index.size if index else None, span_words=args.span_words,
               min_chars=args.min_chars, model_sha256=digest(args.model) if model else None,
               label=args.label if model else None))
         print(json.dumps(counts))

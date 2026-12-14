@@ -78,7 +78,7 @@ def check_index(prefix, m):
 def make_plan(path, tokenize=False):
     import yaml
     cfg = yaml.safe_load(path.read_text())
-    keys(cfg, "target_tokens seq_length global_batch_size seed mode alpha sources tokenizer")
+    keys(cfg, "target_tokens seq_length global_batch_size seed mode alpha sources tokenizer weights_file")
     target, seq, batch = [positive(cfg[k], k) for k in ("target_tokens", "seq_length", "global_batch_size")]
     if target % (seq*batch):
         raise ValueError(f"target_tokens must be a multiple of {seq*batch} (tokens per step)")
@@ -87,6 +87,17 @@ def make_plan(path, tokenize=False):
     alpha = number(cfg.get("alpha", 0.5), "alpha")
     if mode not in ("auto", "manual") or alpha > 1:
         raise ValueError("Expected auto or manual and alpha in [0,1]")
+    weights_hash = None
+    if "weights_file" in cfg:
+        weights_path = path.parent / cfg["weights_file"]
+        weights_hash = digest(weights_path)
+        external = json.loads(weights_path.read_text())
+        if mode != "manual" or external["mode"] != mode or set(external["sources"]) != set(cfg["sources"]):
+            raise ValueError("External weights require manual mode and matching sources")
+        for name, spec in cfg["sources"].items():
+            if "weight" in spec:
+                raise ValueError("Choose either inline weights or weights_file")
+            spec["weight"] = external["sources"][name]["weight"]
     from .tokenization import prepare
     prepare(path, cfg, run=tokenize)
     sources, weights, caps = {}, {}, {}
@@ -157,9 +168,12 @@ def make_plan(path, tokenize=False):
             if count:
                 argv.extend([str(count), prefix])
     sha, eod, dtype = encoders.pop()
-    return dict(format_version=1, config_sha256=digest(path), mode=mode, seed=seed, tokenizer_sha=sha,
+    result = dict(format_version=1, config_sha256=digest(path), mode=mode, seed=seed, tokenizer_sha=sha,
                 eod=eod, dtype=dtype, target_tokens=target, seq_length=seq, global_batch_size=batch,
                 train_iters=target//(seq*batch), sources=sources, megatron_args=argv)
+    if weights_hash:
+        result["weights_sha256"] = weights_hash
+    return result
 
 
 def plan(args):

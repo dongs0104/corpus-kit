@@ -8,6 +8,8 @@ CPU tools for preparing LLM pretraining data, from raw web text to Megatron inde
 
 [Run the mixer demo](docs/mixer.md) to train a fastText scorer, detect repeated paragraphs and spans, and build a capped blend from measured token counts. Export Megatron arguments and a portable launcher for local use or Slurm. The demo uses synthetic data and submits no jobs.
 
+[Partition repeated regions and route existing topic labels](docs/mixer.md#partition-region-counts-across-workers-source-checkout) with the optional mixer in a source checkout.
+
 [Compare training runs in TensorBoard](docs/experiments.md) with `corpus-kit experiments export` from the Linux archive or a source checkout. Export actual mixture fractions, losses and aggregate canary scores alongside a final evaluation JSON file.
 
 With the Linux archive and a [blend YAML](docs/mixer.md#3-tokenize-and-allocate), run
@@ -82,7 +84,7 @@ Inspect `runs/demo/final/data/web/` for the kept rows, `drops/` under the same o
 | Apply filters while writing Parquet | [`tierdata-rs export`](docs/reference.md#filtered-export) | Domain shards, removal audit and counts |
 | Tokenize for Megatron | [`python/pt_tokenize.py`](docs/tokenization.md) | Indexed `.bin` and `.idx` files and manifests |
 
-The stages work independently. For example, use `export --input` to filter an existing Parquet release. Paired export requires a [normalized pool and matching decisions](docs/reference.md#filtered-export). L1 preserves the original input columns, so map your source schema before paired export.
+The stages work independently. For example, use `export --input` to filter an existing Parquet release. For arbitrary schemas use [explicit Parquet decision pairs](docs/reference.md#export-arbitrary-parquet-columns). The filtered pool path uses a [normalized schema](docs/reference.md#filtered-export).
 
 ## Run on your data
 

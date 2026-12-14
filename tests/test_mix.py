@@ -40,6 +40,9 @@ class MixTest(unittest.TestCase):
         (root / "labels.txt").write_text(("__label__good A repeated paragraph on both pages. red green blue\n"
                                           "__label__bad spam spam spam spam spam\n") * 80)
         self.mix("train", "--input", "labels.txt", "--epochs", "20", "--out", "ft")
+        self.mix("route", "--input", "raw", "--model", "ft/model.bin", "--out", "routed")
+        counts = json.loads((root/"routed/routing.json").read_text())["counts"]
+        self.assertEqual(counts, {"topic_good": 2, "topic_bad": 1})
         self.mix("annotate", "--input", "raw", "--model", "ft/model.bin", "--min-chars", "24",
                  "--span-words", "3", "--out", "attrs")
         attr = pq.read_table(root/"attrs/parts/b.parquet").to_pylist()
@@ -141,6 +144,21 @@ class MixTest(unittest.TestCase):
         manual = json.loads((root/"manual/training-plan.json").read_text())
         self.assertEqual(manual["sources"]["web"]["planned_tokens"], 96)
         self.mix("validate", "--plan", plan, "--config", path, fails=True)
+        cfg["weights_file"] = "weights.json"
+        for spec in cfg["sources"].values():
+            del spec["weight"]
+        weights = root/"weights.json"
+        weights.write_text(json.dumps(dict(mode="manual", sources=dict(web=dict(weight=3),math=dict(weight=1)))))
+        path.write_text(yaml.safe_dump(cfg))
+        self.mix("plan", "--config", path, "--out", "external")
+        report = json.loads((root/"external/training-plan.json").read_text())
+        self.assertEqual(report["sources"], manual["sources"])
+        weights.write_text(json.dumps(dict(mode="manual", sources=dict(other=dict(weight=1)))))
+        self.mix("validate", "--config", path, "--plan", "external/training-plan.json", fails=True)
+        del cfg["weights_file"]
+        cfg["sources"]["web"]["weight"] = 3
+        cfg["sources"]["math"]["weight"] = 1
+        path.write_text(yaml.safe_dump(cfg))
         next((root/"web").glob("*.bin")).write_bytes(b"")
         self.mix("plan", "--config", path, "--out", "bad", fails=True)
 

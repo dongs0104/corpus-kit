@@ -135,3 +135,74 @@ The report compares actual source token counts with planned amounts and flags ex
 Add optional metrics and aggregate canary counts to the committed step log.
 See [TensorBoard export](experiments.md) for a four-step example and a
 comparison at equal token budgets.
+
+## Partition region counts across workers (source checkout)
+
+Build both Rust binaries from the same checkout. The optional `mix index` path
+keeps the existing Python text normalization, offsets and fastText scoring.
+It replaces the SQLite counts with Rust external sorting and replaces the
+SQLite seen set with one memory-mapped bit per repeated key.
+
+```bash
+./scripts/corpus-kit mix index --input raw --out index --span-words 8 --min-chars 80 \
+    --partitions 16 --memory-mib 128
+./scripts/corpus-kit mix annotate --input raw --index index --out attrs
+./scripts/corpus-kit mix build --input raw --attributes attrs --out curated \
+    --paragraph remove --span tag
+```
+
+For multiple workers, run the index command with `--stage map --workers N --rank R`
+for ranks 0 through N−1 on a shared filesystem. After all maps finish, repeat
+with `--stage reduce`. Use the same Python minor version, immutable input,
+file ordering and region options everywhere. Run one process per rank. Rerun
+a failed rank with the same settings. A task becomes visible only after its
+directory is renamed. Annotation verifies the completed index. Apply policy
+once in shard order to keep the first surviving occurrence reproducible.
+
+The map pack uses 33 bytes per occurrence including unique keys. Sliding
+windows can easily produce more temporary storage than the input. Allow
+extra space for sort runs (41 bytes per distinct key per chunk) and merge
+passes. `--memory-mib` sets the sort buffer per reducer and caps its Bloom
+array separately. Worker RSS also includes interpreter, Arrow and I/O buffers.
+Bloom positives always go through a full key lookup. Each index retains one
+sorted table per partition. Use a fresh index directory after changing inputs.
+
+## Reuse classifications and existing clusters (source checkout)
+
+Choose one routing method on the same rows used to compute the labels.
+
+```bash
+./scripts/corpus-kit mix route --input curated/data --column topic --out routed
+./scripts/corpus-kit mix route --input curated/data --model classifier/model.bin --out classified
+./scripts/corpus-kit mix route --input raw --column cluster --pairs labels.jsonl --out clustered
+```
+
+The model route uses the top fastText class. The column route accepts a
+string or integer label. With external labels, each JSONL entry maps one
+input to an ordered list of Parquet sidecars, for example
+
+```json
+{"input":"/data/a.parquet","labels":["/labels/a-0.parquet","/labels/a-1.parquet"]}
+```
+
+Each label file needs `row` and the requested column. The combined rows
+must count from zero without gaps for each input. Verify file identity
+separately. A same-length substitution cannot be detected from offsets.
+Route uniform schemas. Use low-cardinality class labels, never unique
+document IDs. The default topic limit is 4096.
+
+`routing.json` records counts and file digests. Copy the `sources` mapping
+from `sources.json` into a blend config in the same directory and add the
+tokenizer, sequence length, global batch size and target tokens as above.
+Each source has its own Parquet and token directories.
+
+To apply a previously measured mixture, use `mode: manual` and
+`weights_file: weights.json` without inline weights. Supply exactly the
+same source names as the blend config. For example
+
+```json
+{"mode":"manual","sources":{"topic_0":{"weight":0.75},"topic_1":{"weight":0.25}}}
+```
+
+The planner records the weights file digest, enforces epoch caps and
+redistributes excess budget. Review the allocated fractions before training.

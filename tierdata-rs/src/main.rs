@@ -63,6 +63,7 @@ mod ops;
 mod pystr;
 mod pytables;
 mod queue;
+mod regions;
 mod stats;
 
 use std::collections::HashMap;
@@ -130,6 +131,10 @@ fn main() {
         usage();
     }
     let cmd = argv[1].as_str();
+    if cmd == "region-reduce" {
+        if let Err(e) = regions::reduce(&argv[2..]) { eprintln!("{e}"); std::process::exit(1); }
+        return;
+    }
     if cmd == "export" {
         if let Err(e) = export::run(&argv[2..]) {
             eprintln!("export: {e}");

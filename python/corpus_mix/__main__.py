@@ -16,9 +16,21 @@ def main():
 
     train = command("train", "Train a supervised fastText classifier", "input", "out")
     train.add_argument("--epochs", type=int, default=10)
+    route_cmd = command("route", "Group by existing cluster or fastText class", "input", "out")
+    origin = route_cmd.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--model", type=Path)
+    origin.add_argument("--column")
+    route_cmd.add_argument("--pairs", type=Path, help="JSONL mapping inputs to ordered label shards")
+    route_cmd.add_argument("--max-topics", type=int, default=4096)
+    idx = command("index", "Partition region hashes for bounded Rust reduction", "input", "out")
+    idx.add_argument("--stage", choices=["map", "reduce", "all"], default="all")
+    for param, default in [("min-chars", 80), ("span-words", 0), ("workers", 1),
+                           ("rank", 0), ("partitions", 16), ("memory-mib", 128)]:
+        idx.add_argument("--"+param, type=int, default=default)
     ann = command("annotate", "Count paragraph and span occurrences and optionally score text", "input", "out")
-    ann.add_argument("--min-chars", type=int, default=80)
-    ann.add_argument("--span-words", type=int, default=0, help="Sliding window width in words, 0 disables")
+    ann.add_argument("--min-chars", type=int, help="Default 80 or use the index setting")
+    ann.add_argument("--span-words", type=int, help="Sliding window width in words, 0 disables")
+    ann.add_argument("--index", type=Path, help="Use precomputed region settings and counts")
     ann.add_argument("--model", type=Path)
     ann.add_argument("--label", default="__label__good")
     build = command("build", "Apply policies and write Parquet plus an audit", "input", "attributes", "out")
@@ -42,6 +54,17 @@ def main():
     render.add_argument("command", nargs=argparse.REMAINDER)
     args = cli.parse_args()
     try:
+        if args.action == "route":
+            from .route import route
+            return route(args)
+        if args.action == "index":
+            from .region_index import index
+            return index(args)
+        if args.action == "annotate":
+            if args.index and (args.min_chars is not None or args.span_words is not None):
+                raise ValueError("Set --min-chars and --span-words at index creation only")
+            args.min_chars = 80 if args.min_chars is None else args.min_chars
+            args.span_words = 0 if args.span_words is None else args.span_words
         if args.action in ("train", "annotate", "build"):
             from . import attributes, mixer
             return dict(train=attributes.train, annotate=attributes.annotate, build=mixer.build)[args.action](args)

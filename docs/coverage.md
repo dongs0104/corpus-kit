@@ -1,6 +1,6 @@
 # Coverage and verification
 
-This review covers the Linux workers and the v0.5 optional mixer. The comparisons below are based on source inspection. They are not cross-project performance measurements or claims of identical results.
+This review covers the Linux workers and the optional mixer. The comparisons below are based on source inspection. They are not cross-project performance measurements or claims of identical results.
 
 | Reference and evidence | Corpus Kit implementation | Limits |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ This review covers the Linux workers and the v0.5 optional mixer. The comparison
 | Dedup cluster and simmerge | The launcher chooses one worker, by default on the host with most RAM. | Single-host memory and availability limits apply. Restart the designated worker if it fails. |
 | Evaluation index and scan | Build the global index once. Multiple scan workers may use the same index and output queue. | Never build concurrently into the same index directory. Finish index publication before scanning. |
 | Export | Launch the same export command on each host with the same batch size and output. Per-batch markers record completion. | Incomplete batches can be retried. Use a fresh output for different inputs or filter settings. |
+| Region index | Static ranks split input files and Rust reduction partitions on a shared filesystem. | Resume by rank. Annotation and first-survivor editing remain ordered. |
 | Tokenization | Static shards or a Python Ray driver with node affinity. | Previously finished tasks are skipped on a new run. The driver is a coordination point. Do not assume live replacement of failed actors. |
 
 ## Verification boundaries
