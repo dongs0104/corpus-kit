@@ -1,5 +1,7 @@
 # Deduplicate FineWeb and write the kept documents
 
+[Choose a profile](profiles.md) by comparing exact keys, candidate windows, thresholds, source priority and the IDs removed from an 11-row fixture.
+
 Start with a small [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) preview. This walkthrough downloads the viewer response for `sample-10BT`, runs the Marin profile, and writes the surviving **text** to Parquet. It also shows how to verify that a second copy loses to the original. No GPU, Hugging Face account or full dataset download is required.
 
 **Already have FineWeb Parquet?** For decisions alone, use the [direct command](#run-directly-on-existing-parquet). For a text export, substitute your file or directory in step 2.

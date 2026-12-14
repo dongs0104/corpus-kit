@@ -1,5 +1,7 @@
 # Curation reference
 
+[Choose a profile](profiles.md) by comparing exact keys, candidate windows, thresholds, source priority and the IDs removed from an 11-row fixture.
+
 Run these commands from the checkout root with the Rust binary on your PATH.
 
 ## Worker scheduling

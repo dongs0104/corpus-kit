@@ -61,6 +61,31 @@ class MixTest(unittest.TestCase):
         self.mix(*common, "--out", "changed", fails=True)
         self.assertFalse((root/"changed").exists())
 
+    def test_tokenizer_bridge(self):
+        root = self.root
+        train_small_tokenizer(str(root/"tokenizer.json"))
+        (root/"tokenizer_config.json").write_text('{"eos_token":{"content":"<|endoftext|>"}}')
+        (root/"input").mkdir()
+        (root/"input/meta.json").write_text("{}")
+        pq.write_table(pa.table({"text": ["example text for the mixer"]*32}), root/"input/docs.parquet")
+        cmd = [CLI, "tokenizer", "--input", "input", "--tokenizer", ".", "--out", "tok", "--threads", "2"]
+        env = dict(os.environ, PYTHON=sys.executable)
+        subprocess.run(cmd, cwd=root, env=env, capture_output=True, check=True)
+        cfg = dict(target_tokens=32, seq_length=16, global_batch_size=2,
+                   tokenizer=dict(path=".", threads=2), sources={"a":dict(input="input",tokens="tok")})
+        (root/"cfg.yaml").write_text(yaml.safe_dump(cfg))
+        manifest = next((root/"tok").glob("*.manifest.json"))
+        before = manifest.stat().st_mtime_ns
+        self.mix("plan", "--config", "cfg.yaml", "--tokenize", "--out", "one")
+        self.assertEqual(before, manifest.stat().st_mtime_ns)
+        subprocess.run(cmd+["--eod", "<|pad|>"], cwd=root, env=env, capture_output=True, check=True)
+        self.assertEqual(json.loads(manifest.read_text())["eod"], "<|pad|>")
+        self.mix("plan", "--config", "cfg.yaml", "--out", "wrong", fails=True)
+        self.mix("plan", "--config", "cfg.yaml", "--tokenize", "--out", "two")
+        self.assertEqual(json.loads(manifest.read_text())["eod"], "<|endoftext|>")
+        (root/"input/docs.parquet").rename(root/"input/new.parquet")
+        self.mix("plan", "--config", "cfg.yaml", "--tokenize", "--out", "stale", fails=True)
+
     def test_plan(self):
         root = self.root
         tokenizer = train_small_tokenizer(str(root/"toy.json"))

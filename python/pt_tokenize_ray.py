@@ -205,7 +205,7 @@ def main():
     if a.shard:
         sh = [tuple(map(int, x.split("/"))) for x in a.shard.split(",")]
         tasks = [t for i, t in enumerate(tasks) if any(i % n == k for k, n in sh)]
-    todo = [t for t in tasks if not P.done(t, sha, a.key)]
+    todo = [t for t in tasks if not P.done(t, sha, a.key, eod=a.eod)]
     t_plan = time.time()
     print(f"plan: tasks {len(tasks)} todo {len(todo)} ({sum(P.wt(t) for t in todo)/2**30:.2f} GiB) in {t_plan - t_start:.1f}s",
           flush=True)

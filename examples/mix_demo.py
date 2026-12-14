@@ -13,8 +13,6 @@ import yaml
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CK = HERE / "corpus-kit" if (HERE / "corpus-kit").exists() else ROOT / "scripts/corpus-kit"
-DRIVER = CK.parent / "python/pt_tokenize.py" if CK.parent == HERE else ROOT / "python/pt_tokenize.py"
-WORKER = CK.parent / "pt-tok" if CK.parent == HERE else ROOT / "pt-tok/target/release/pt-tok"
 
 
 def mix(*args):
@@ -32,7 +30,8 @@ def main(root):
                                    "__label__bad spam buy click now\n") * 100)
     mix("train", "--input", "labels.txt", "--out", "classifier")
     cfg = dict(target_tokens=256, seq_length=16, global_batch_size=4, mode="auto",
-               seed=42, alpha=0.5, sources={})
+               seed=42, alpha=0.5, sources={},
+               tokenizer=dict(path="toy.json", eod="<eod>", threads=2))
     for name, n in [("science", 40), ("algebra", 12)]:
         raw = Path(name) / "raw"
         raw.mkdir(parents=True)
@@ -45,13 +44,10 @@ def main(root):
         mix("build", "--input", raw, "--attributes", attrs, "--out", output,
             "--paragraph", "remove", "--span", "tag", "--min-quality", "0.5")
         tokens = f"{name}/tokens"
-        subprocess.run([sys.executable, DRIVER, "--src", output+"/data", "--out", tokens,
-                        "--tokenizer", "toy.json", "--eod", "<eod>", "--procs", "2", "--engine", "rust",
-                        "--pt-tok", os.getenv("PT_TOK_BIN", str(WORKER))], check=True)
-        cfg["sources"][name] = dict(tokens=tokens, max_epochs=1, quality_report=output+"/mix.json")
+        cfg["sources"][name] = dict(input=output+"/data", tokens=tokens, max_epochs=1, quality_report=output+"/mix.json")
     Path("blend.yaml").write_text(yaml.safe_dump(cfg))
     plan = "plan/training-plan.json"
-    mix("plan", "--config", "blend.yaml", "--out", "plan")
+    mix("plan", "--tokenize", "--config", "blend.yaml", "--out", "plan")
     mix("validate", "--config", "blend.yaml", "--plan", plan)
     mix("render", "--plan", plan, "--out", "job", "--nodes", "2", "--gpus", "4", "--",
         "echo", "TRAINING PREVIEW")

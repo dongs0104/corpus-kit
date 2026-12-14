@@ -1,5 +1,7 @@
 # tierdata-rs dedup: how to run it, and how it decides
 
+[Choose a profile](../../docs/profiles.md) by comparing exact keys, candidate windows, thresholds, source priority and the IDs removed from an 11-row fixture.
+
 [Try FineWeb end to end](../../docs/fineweb.md) with a small sample, a duplicate control and Parquet export.
 
 This page is the operator's guide to `tierdata-rs dedup` (cross-source exact + fuzzy dedup over parquet / JSON lines):

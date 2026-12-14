@@ -154,9 +154,9 @@ def manifest_of(t):
         return None
 
 
-def done(t, sha, key, m=None):
+def done(t, sha, key, m=None, *, eod=None, max_docs=0):
     m = m if m is not None else manifest_of(t)
-    if not m:
+    if not m or (eod is not None and m.get("eod") != eod) or (m.get("max_docs") or 0) != max_docs:
         return False
     names = _dir.get(os.path.dirname(t["prefix"]), set())
     b = os.path.basename(t["prefix"])
@@ -745,6 +745,7 @@ def main():
                          "encode the tokenizer, else pt-tok (parquet inputs), else python (see the module doc); "
                          "gigatoken = gigatoken in this process (byte-level BPE / SentencePiece-BPE tokenizers)")
     add_gigatoken_args(ap)
+    ap.add_argument("--parquet-only", action="store_true", help="Ignore other formats in mixed directories")
     ap.add_argument("--dry-run", action="store_true", help="print the plan summary and exit")
     ap.add_argument("--plan-json", action="store_true", help="print the plan as one JSON object and exit")
     a = ap.parse_args()
@@ -752,6 +753,8 @@ def main():
     si, sn = map(int, a.shard.split("/"))
     sha = tok_sha(a.tokenizer)
     files = list_inputs(a.src)
+    if a.parquet_only:
+        files = [p for p in files if p.endswith(".parquet")]
     if not files:
         sys.exit(f"no input files in {a.src}")
     tasks = make_tasks(files, a)
@@ -760,7 +763,7 @@ def main():
         out_t = []
         for t in tasks:
             m = manifest_of(t)
-            ok = done(t, sha, a.key, m)
+            ok = done(t, sha, a.key, m, eod=a.eod, max_docs=a.max_docs)
             out_t.append(dict(prefix=t["prefix"], src=t["src"], bytes=wt(t), done=ok,
                               docs=m.get("docs") if ok else None, tokens=m.get("tokens") if ok else None))
         res = dict(out=a.out, tokenizer=a.tokenizer, tokenizer_sha=sha, key=a.key, tasks=out_t)
@@ -772,7 +775,7 @@ def main():
         print()
         return
     mine = [t for i, t in enumerate(tasks) if i % sn == si]
-    todo = [t for t in mine if not done(t, sha, a.key)]
+    todo = [t for t in mine if not done(t, sha, a.key, eod=a.eod, max_docs=a.max_docs)]
     gb = sum(wt(t) for t in todo) / 2**30
     print(f"tasks {len(tasks)} shard {a.shard}: {len(mine)}  todo {len(todo)} ({gb:.2f} GiB)  tokenizer {sha}  "
           f"procs {a.procs}  out {a.out}", flush=True)

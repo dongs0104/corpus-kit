@@ -22,6 +22,15 @@ Keep the directory together. You can put the extracted directory on PATH.
 
 See [the mixer guide](https://github.com/dongs0104/corpus-kit/blob/main/docs/mixer.md) or `MIXER.md` in the archive for fastText, automatic blends and Slurm.
 
+## Tokenize a directory and plan a blend
+
+The v0.5.1 launcher coordinates the included pt-tok binary with Python 3.11+. The [mixer guide](https://github.com/dongs0104/corpus-kit/blob/main/docs/mixer.md) shows how to automate this step across multiple sources.
+
+```bash
+./corpus-kit tokenizer --input sample.parquet --out runs/tokens \
+  --tokenizer /data/tokenizer.json --eod '<|endoftext|>' --threads 4
+```
+
 ## Tokenize without Python
 
 Provide a local tokenizer and its end-of-document token. The packaged worker uses Hugging Face tokenizers. The optional gigatoken feature is available in source builds.

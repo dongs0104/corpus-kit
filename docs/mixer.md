@@ -4,7 +4,7 @@ The optional Python mixer runs on Linux with Python 3.11 or 3.12. The existing R
 
 ## Try it offline after installation
 
-From the extracted **v0.5.0** archive, run
+From the extracted **v0.5.1 or later** archive, run
 
 ```bash
 python3 -m venv .venv
@@ -48,12 +48,16 @@ The builder verifies shard and sidecar hashes, row IDs and text hashes. It write
 
 ## 3. Tokenize and allocate
 
+Run the bundled Rust worker directly on a Parquet file or directory.
+
 ```bash
-python python/pt_tokenize.py --src clean/data --out web-tokens \
-  --engine rust --pt-tok "$PWD/pt-tok" --tokenizer /data/tokenizer.json --eod '<|endoftext|>'
+./corpus-kit tokenizer --input clean/data --out web-tokens \
+  --tokenizer /data/model --eod '<|endoftext|>' --threads 8
 ```
 
-Use the same tokenizer, end token and token dtype across all sources. Tokenize each source into a separate directory. Sample `blend.yaml` with paths relative to the YAML file follows.
+Pass a local tokenizer.json or its directory. If the neighboring tokenizer_config.json contains eos_token as a string or an object with content, you can omit --eod. Supply the actual end-of-document token used in training if it differs from EOS. The command uses the Python 3.11+ standard library and the bundled pt-tok for whole-file Parquet tasks. It writes .bin, .idx and .manifest.json per shard. The low-level `tokenize` command still reads JSONL tasks from stdin.
+
+Or let the mixer tokenize multiple sources. Save this example as `blend.yaml`. Paths are relative to the configuration. Change the tokenizer and token budget to match your data. Use the same tokenizer and end token across sources.
 
 ```yaml
 mode: auto
@@ -62,23 +66,32 @@ target_tokens: 104857600
 seq_length: 2048
 global_batch_size: 32
 seed: 42
+tokenizer:
+  path: /data/model
+  eod: "<|endoftext|>"
+  threads: 8
+  key: text
 sources:
   web:
+    input: clean/data
     tokens: web-tokens
     quality_report: clean/mix.json
     max_epochs: 1.0
   math:
+    input: math/data
     tokens: math-tokens
     multiplier: 1.2
     max_epochs: 2.0
 ```
+
+Remove quality_report if you did not score the web source. Use a separate token directory for each source. For pretokenized data omit input on that source. If all sources are pretokenized, omit the tokenizer block and --tokenize. When input is present, planning without --tokenize checks that the expected token files are current. Stale extra prefixes require a fresh output directory. Resume relies on path, size and second-resolution modification time for source identity. Keep inputs immutable.
 
 Auto mode uses `available_tokens ** alpha × mean_quality × multiplier`. Alpha ranges from 0 for equal base weights to 1 for proportional weights. The optional quality report supplies the mean score of retained rows and must cover the tokenized source files. Omitted factors default to 1. Use comparable scores across sources. In manual mode set `mode: manual` and use `weight` on each source in place of quality reports and multipliers.
 
 The allocator caps each source at the floor of available tokens times max epochs (default 1), redistributes surplus, then assigns integer remainders deterministically. Inside a source it weights each prefix by token count. An impossible budget or partial global step fails. Plan and validate read manifest hashes, headers, index sizes, final token offsets and data sizes. They do not hash every token or detect semantic overlap across independent directories.
 
 ```bash
-./corpus-kit mix plan --config blend.yaml --out plan
+./corpus-kit mix plan --config blend.yaml --tokenize --out plan
 ./corpus-kit mix validate --config blend.yaml --plan plan/training-plan.json
 ```
 

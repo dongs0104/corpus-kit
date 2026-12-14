@@ -38,6 +38,7 @@ jobs:
           python tests/test_byte_identical.py --pt-tok "$CARGO_TARGET_DIR/release/pt-tok"
           export PT_TOK_BIN="$CARGO_TARGET_DIR/release/pt-tok"
           python tests/test_mix.py
+          python examples/compare_profiles.py
           tar -xzf dist/corpus-kit-linux-x86_64.tar.gz -C "$RUNNER_TEMP"
           env -u PT_TOK_BIN python "$RUNNER_TEMP/corpus-kit-linux-x86_64/mix_demo.py" "$RUNNER_TEMP/mix-demo"
           python -m pip install ray==2.61.0

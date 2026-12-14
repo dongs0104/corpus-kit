@@ -23,6 +23,11 @@ mkdir -p "$pkg/python/corpus_mix"
 cp python/corpus_mix/*.py "$pkg/python/corpus_mix/"
 cp python/{requirements-mix.txt,pt_tokenize.py} "$pkg/python/"
 cp docs/mixer.md "$pkg/MIXER.md"
+cp docs/profiles.md "$pkg/PROFILES.md"
+cp examples/compare_profiles.py "$pkg/"
+"$pkg/corpus-kit" dedup --help >/dev/null
+"$pkg/corpus-kit" profiles >/dev/null
+"$pkg/corpus-kit" tokenizer --help >/dev/null
 cp examples/mix_demo.py "$pkg/"
 cp python/requirements.txt "$pkg/python/"
 cp docs/binaries.md "$pkg/GUIDE.md"

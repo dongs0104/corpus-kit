@@ -75,10 +75,10 @@ def check_index(prefix, m):
     return dtype
 
 
-def make_plan(path):
+def make_plan(path, tokenize=False):
     import yaml
     cfg = yaml.safe_load(path.read_text())
-    keys(cfg, "target_tokens seq_length global_batch_size seed mode alpha sources")
+    keys(cfg, "target_tokens seq_length global_batch_size seed mode alpha sources tokenizer")
     target, seq, batch = [positive(cfg[k], k) for k in ("target_tokens", "seq_length", "global_batch_size")]
     if target % (seq*batch):
         raise ValueError(f"target_tokens must be a multiple of {seq*batch} (tokens per step)")
@@ -87,10 +87,12 @@ def make_plan(path):
     alpha = number(cfg.get("alpha", 0.5), "alpha")
     if mode not in ("auto", "manual") or alpha > 1:
         raise ValueError("Expected auto or manual and alpha in [0,1]")
+    from .tokenization import prepare
+    prepare(path, cfg, run=tokenize)
     sources, weights, caps = {}, {}, {}
     used, encoders = set(), set()
     for name, spec in sorted(cfg["sources"].items()):
-        keys(spec, "tokens max_epochs weight multiplier quality_report")
+        keys(spec, "input tokens max_epochs weight multiplier quality_report")
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Expected nonempty source names")
         directory = (path.parent / spec["tokens"]).resolve()
@@ -161,8 +163,8 @@ def make_plan(path):
 
 
 def plan(args):
-    result = make_plan(args.config)
     with fresh(args.out) as out:
+        result = make_plan(args.config, args.tokenize)
         write(out / "training-plan.json", result)
         (out / "megatron.args").write_text(shlex.join(result["megatron_args"]) + "\n")
     for name, s in result["sources"].items():

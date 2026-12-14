@@ -2,19 +2,57 @@
 set -euo pipefail
 bin=$(cd "$(dirname "$(realpath "$0")")" && pwd)
 pkg="$bin/python"
-if [[ ! -d "$pkg" ]]; then pkg="$bin/../python"; fi
+guide="$bin/PROFILES.md"
+[[ -f "$guide" ]] || guide="$bin/../docs/profiles.md"
+if [[ ! -d "$pkg" ]]; then
+    pkg="$bin/../python"
+    export TIERDATA_RS=${TIERDATA_RS:-"$bin/../tierdata-rs/target/release/tierdata-rs"}
+fi
 export TIERDATA_RS=${TIERDATA_RS:-"$bin/tierdata-rs"}
+worker="$bin/pt-tok"
+if [[ ! -f "$worker" ]]; then worker="$bin/../pt-tok/target/release/pt-tok"; fi
+export PT_TOK_BIN=${PT_TOK_BIN:-"$worker"}
 cmd=${1:---help}
 if (($#)); then shift; fi
 case "$cmd" in
+    tokenizer) export PYTHONPATH="$pkg${PYTHONPATH:+:$PYTHONPATH}"
+               exec "${PYTHON:-python3}" -P -m corpus_mix.tokenization "$@" ;;
     mix) export PYTHONPATH="$pkg${PYTHONPATH:+:$PYTHONPATH}"
          exec "${PYTHON:-python3}" -P -m corpus_mix "$@" ;;
+    profiles) cat "$guide" ;;
+    dedup)
+        if [[ ${2:-} == --help || ${2:-} == -h ]]; then set -- --help; fi
+        case "${1:-}" in
+            ""|-h|--help|help)
+                cat <<'HELP'
+Usage: corpus-kit dedup all --sources 'web=/data/*.parquet' --run runs/web --profile marin
+       corpus-kit dedup status --run runs/web
+       corpus-kit dedup all --run runs/web             # resume the same plan
+       corpus-kit profiles                            # detailed guide and example decisions
+
+Profiles
+  default   normalized exact keys, word 5-grams, digits folded, signature threshold 0.70.
+            One winner per connected cluster. Use --digits keep for numeric data.
+  marin     raw exact keys, character 5-grams, permutation MinHash, word-triple
+            containment 0.75. Drops blanks. Start here for a mixed web baseline.
+  v6        Marin policy with one-permutation hashing and bucket exemptions.
+            Compare retained IDs with marin before scaling.
+
+Paths: --sources 'first=/a/,second:content=/b/' sets source priority and text columns.
+       --id-col id carries IDs into the decisions. --threads N controls CPU parallelism.
+Output: RUN/summary.json and RUN/out/<source>/*.parquet (keep flags, not text).
+Use a new run for different settings. See https://github.com/dongs0104/corpus-kit/blob/main/docs/fineweb.md
+HELP
+                ;;
+            profiles) cat "$guide" ;;
+            *) exec "$TIERDATA_RS" dedup "$@" ;;
+        esac ;;
     clean) exec "$TIERDATA_RS" l1 "$@" ;;
-    dedup|decontam|export|tasks|merge-stats) exec "$TIERDATA_RS" "$cmd" "$@" ;;
+    decontam|export|tasks|merge-stats) exec "$TIERDATA_RS" "$cmd" "$@" ;;
     multinode) exec "$bin/dedup_multinode.sh" "$@" ;;
-    tokenize) exec "$bin/pt-tok" "$@" ;;
+    tokenize) exec "$PT_TOK_BIN" "$@" ;;
     --version|-V) cat "$bin/VERSION"; "$bin/pt-tok" --version ;;
-    --help|-h) echo "Usage: corpus-kit clean|dedup|decontam|export|tokenize|multinode|tasks|merge-stats|mix [arguments]"
-               echo "See $bin/GUIDE.md. The tokenize command reads JSONL tasks from stdin." ;;
+    --help|-h) echo "Usage: corpus-kit clean|dedup|profiles|decontam|export|tokenizer|tokenize|multinode|tasks|merge-stats|mix [arguments]"
+               echo "See $bin/GUIDE.md. Use tokenizer for Parquet. The low-level tokenize command reads JSONL tasks from stdin." ;;
     *) echo "Unknown command: $cmd" >&2; exit 2 ;;
 esac

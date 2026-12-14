@@ -8,9 +8,19 @@ CPU tools for preparing LLM pretraining data, from raw web text to Megatron inde
 
 [Run the mixer demo](docs/mixer.md) to train a fastText scorer, detect repeated paragraphs and spans, and build a capped blend from measured token counts. Export Megatron arguments and a portable launcher for local use or Slurm. The demo uses synthetic data and submits no jobs.
 
+With the Linux archive and a [blend YAML](docs/mixer.md#3-tokenize-and-allocate), run
+
+```bash
+./corpus-kit mix plan --config blend.yaml --tokenize --out plan
+```
+
+This runs the bundled Rust worker on configured Parquet sources and reads the resulting MMIDIDX counts. Use `./corpus-kit tokenizer --help` for a standalone run.
+
 ## Start with FineWeb
 
 [Follow the FineWeb walkthrough](docs/fineweb.md) to download a small public sample, find duplicates and export the kept text. The walkthrough also tests a deliberate second copy and shows how to move to a shared filesystem.
+
+**[Compare default, Marin and V6](docs/profiles.md)** before choosing a profile. Run `./corpus-kit dedup --help` for a summary or `./corpus-kit profiles` for the offline guide. Try `python compare_profiles.py --worker ./tierdata-rs` from the archive with PyArrow.
 
 Already have FineWeb Parquet and the [Linux binaries](#download)? From the extracted directory, replace the input path and run
 
@@ -35,7 +45,7 @@ cd corpus-kit-linux-x86_64
 ./corpus-kit dedup all --sources "demo=$PWD/sample.parquet" --run runs/demo --threads 2 --partitions 4
 ```
 
-The two compiled workers run without Python or Rust. The optional mixer uses Python 3.11+. The launcher includes `clean`, `dedup`, `decontam`, `export`, `tokenize` `multinode` and `mix`.
+The two compiled workers run without Python or Rust. The optional mixer uses Python 3.11+. The launcher includes `clean`, `dedup`, `decontam`, `export`, `tokenizer`, `tokenize`, `multinode` and `mix`.
 
 ## Try the Python example from source
 
