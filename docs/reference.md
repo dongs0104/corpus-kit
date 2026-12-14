@@ -261,6 +261,31 @@ text column. `blank_text` includes `null_text`. `drop_id_matches` counts all mat
 additional removals, and `dropped_blank` counts remaining blank removals. Reusing a map requires matching
 hashing, cleaning and exemption settings.
 
+#### Export arbitrary Parquet columns
+
+Use one JSONL record per original file and decision file. Both paths must be absolute.
+The decision file needs consecutive zero-based integer `row` values and non-null
+boolean `keep` values, one per original row. Verify file identity when making the
+manifest. Row checks cannot detect a different input with the same length.
+
+```sh
+echo '{"source":"s01","input":"/data/web.parquet","decisions":"/labels/web.parquet"}' > pairs.jsonl
+$B export --pairs pairs.jsonl --split-by source --out runs/export --batch 64 --zstd 3 --threads 4 --slots 1
+```
+
+Kept rows retain the input columns. The exporter adds `source` and, for inputs with
+`bucket`, its first path component as `domain`. Conflicting originals gain repeated
+`input_` prefixes until unique. Use `--split-by domain` to pool matching domains
+across sources. This requires a bucket on every input. Missing columns become
+nulls within a source (globally for domain mode). Incompatible types fail export.
+
+Batch numbers start at zero across the manifest. Each source change starts a
+new batch. Workers sharing an output directory claim `claims/00000.claim` and
+rename each completed shard to `data/<config>/part-00000.parquet`. Read a batch
+only after `_done/00000.json` appears. It records the source, input and kept
+counts, and counts per config. Repeat the command to resume. Use identical
+paths on all hosts. Each worker runs up to `--slots` batches concurrently.
+
 #### Filtered export
 
 Keep dedup decisions independent of content filters. Use `export` to apply evaluation

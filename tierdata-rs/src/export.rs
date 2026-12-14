@@ -1,4 +1,5 @@
 //! Ordered, single-read export. A queue task owns a consecutive batch of files.
+mod pairs;
 use crate::{
     decontam::{self, Index, Scratch},
     dedup::{sequence, text_array, texts},
@@ -156,15 +157,17 @@ fn ids(path: &Path, out: &mut HashSet<String>) -> Result<()> {
 }
 fn decisions(p: &Path) -> Result<Vec<bool>> {
     let mut keep = Vec::new();
-    for b in reader(p, &["row", "keep"])? {
+    let labels = reader(p, &["row", "keep"])?;
+    use arrow::record_batch::RecordBatchReader;
+    let schema = labels.schema();
+    if !schema.field_with_name("row")?.data_type().is_integer()
+        || schema.field_with_name("keep")?.data_type() != &DataType::Boolean
+    {
+        return Err("expected integer row and boolean keep".into());
+    }
+    for b in labels {
         let b = b?;
         let row = b.column_by_name("row").unwrap();
-        if !matches!(
-            row.data_type(),
-            DataType::Int32 | DataType::Int64 | DataType::UInt32 | DataType::UInt64
-        ) {
-            return Err("non-integer row".into());
-        }
         let a = arrow::compute::cast(row, &DataType::UInt64)?;
         let row = a.as_any().downcast_ref::<UInt64Array>().unwrap();
         let k = b
@@ -223,15 +226,18 @@ struct Sink {
 }
 impl Sink {
     fn new(dir: &Path, job: &Job, b: &RecordBatch) -> Result<Self> {
+        Self::open(dir, job.batch, job.zstd, b)
+    }
+    fn open(dir: &Path, batch: usize, zstd: ZstdLevel, b: &RecordBatch) -> Result<Self> {
         fs::create_dir_all(dir)?;
-        let name = format!("part-{:05}.parquet", job.batch);
+        let name = format!("part-{batch:05}.parquet");
         let tmp = dir.join(format!(
             ".{name}.{}.{}.tmp",
             queue::hostname(),
             std::process::id()
         ));
         let props = WriterProperties::builder()
-            .set_compression(Compression::ZSTD(job.zstd))
+            .set_compression(Compression::ZSTD(zstd))
             .set_column_dictionary_enabled("text".into(), false)
             .set_max_row_group_row_count(Some(50_000))
             .build();
@@ -589,6 +595,15 @@ fn bind(out: &Path, key: &[u8]) -> Result<()> {
 }
 
 pub fn run(args: &[String]) -> Result<()> {
+    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
+        println!("tierdata-rs export --pairs PAIRS.jsonl --split-by source|domain --out DIR
+  JSONL fields: source, input, decisions (both paths absolute). Keep original columns.
+tierdata-rs export (--pool DIR --decisions DIR | --input GLOB) --out DIR
+  Normalized pool mode supports --seq-guard tag|drop|off, --drop-ids and --decontam-index.
+Common options: --threads 16 --slots N --batch 64 --zstd 3 --max-tasks N
+  --stale-sec 600 --heartbeat-sec 30 --poll-sec 5 --no-wait");
+        return Ok(());
+    }
     let start = Instant::now();
     let mut other = Vec::new();
     let mut lists = vec![];
@@ -611,6 +626,8 @@ pub fn run(args: &[String]) -> Result<()> {
         if !matches!(
             k.as_str(),
             "input"
+                | "pairs"
+                | "split-by"
                 | "pool"
                 | "decisions"
                 | "batch"
@@ -653,6 +670,26 @@ pub fn run(args: &[String]) -> Result<()> {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build_global()?;
+    if m.contains_key("pairs") {
+        if !lists.is_empty()
+            || [
+                "pool",
+                "input",
+                "decisions",
+                "seq-guard",
+                "df-artifact",
+                "decontam-index",
+            ]
+            .iter()
+            .any(|k| m.contains_key(*k))
+        {
+            return Err("--pairs accepts only paired decisions, without content filters".into());
+        }
+        return pairs::run(&m, out, opts, batch, level, slots.min(threads));
+    }
+    if m.contains_key("split-by") {
+        return Err("--split-by requires --pairs".into());
+    }
     let seq = m.get("seq-guard").cloned().unwrap_or("tag".into());
     if !matches!(seq.as_str(), "tag" | "off" | "drop") {
         return Err("expected --seq-guard tag|drop|off".into());

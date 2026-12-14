@@ -7,6 +7,7 @@
 //!   tierdata-rs merge-stats --out-dir <dataset dir> --config <c>
 //!   tierdata-rs tasks --src ... --out-dir ... --config ... [--rg-per-task K]   (list tasks and their status)
 //!
+//!   tierdata-rs export --pairs PAIRS.jsonl --out DIR [--split-by source|domain] [--batch 64] [--zstd 3]
 //!   tierdata-rs export (--pool DIR --decisions RUN/out/pool | --input GLOB) --out DIR
 //!       [--batch 64] [--threads 16] [--slots N] [--zstd 3] [--background]
 //!       [--decontam-index DIR] [--df-artifact df.json] [--seq-guard tag|drop|off] [--drop-ids FILE...]
