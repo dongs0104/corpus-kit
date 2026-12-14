@@ -17,3 +17,6 @@ tok/
 .venv/
 runs/
 .env
+
+/target/
+/dist/

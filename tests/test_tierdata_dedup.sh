@@ -60,6 +60,11 @@ for k in 1 2; do wait -n || fail=1; done
 
 echo "== three workers via scripts/dedup_multinode.sh"
 "$B" dedup plan --run "$W/three" --sources "$SRC" --partitions 4 > "$W/plan3.log" 2>&1 || { cat "$W/plan3.log"; exit 1; }
+launcher="$ROOT/tierdata-rs/scripts/dedup_multinode.sh"
+bash "$launcher" check --run "$W/three" --hosts localhost --bin "$B"
+if bash "$launcher" start --run "$W/three" --hosts localhost --single-host absent --bin "$B" --dry-run; then
+    echo "FAIL: accepted an absent single-stage host"; exit 1
+fi
 bash "$ROOT/tierdata-rs/scripts/dedup_multinode.sh" start --run "$W/three" --hosts localhost,localhost,localhost \
     --bin "$B" --threads 2 -- --poll-sec 1 --slots 2 > "$W/mn.log" 2>&1 || { cat "$W/mn.log"; echo "FAIL: launcher"; exit 1; }
 for k in 1 2 3; do

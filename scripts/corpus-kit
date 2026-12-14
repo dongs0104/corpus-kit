@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bin=$(cd "$(dirname "$(realpath "$0")")" && pwd)
+export TIERDATA_RS="$bin/tierdata-rs"
+cmd=${1:---help}
+if (($#)); then shift; fi
+case "$cmd" in
+    clean) exec "$TIERDATA_RS" l1 "$@" ;;
+    dedup|decontam|export|tasks|merge-stats) exec "$TIERDATA_RS" "$cmd" "$@" ;;
+    multinode) exec "$bin/dedup_multinode.sh" "$@" ;;
+    tokenize) exec "$bin/pt-tok" "$@" ;;
+    --version|-V) cat "$bin/VERSION"; "$bin/pt-tok" --version ;;
+    --help|-h) echo "Usage: corpus-kit clean|dedup|decontam|export|tokenize|multinode|tasks|merge-stats [arguments]"
+               echo "See $bin/GUIDE.md. The tokenize command reads JSONL tasks from stdin." ;;
+    *) echo "Unknown command: $cmd" >&2; exit 2 ;;
+esac

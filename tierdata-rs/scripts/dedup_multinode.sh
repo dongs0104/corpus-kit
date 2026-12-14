@@ -1,7 +1,7 @@
 #!/bin/bash
 # dedup_multinode.sh: run `tierdata-rs dedup` workers on many hosts that share one run directory (shared filesystem).
 #
-#   dedup_multinode.sh start  --run RUN (--hostfile FILE | --hosts h1,h2,...) [--stage all|STAGE] [--threads N]
+#   dedup_multinode.sh check|start  --run RUN (--hostfile FILE | --hosts h1,h2,...) [--stage all|STAGE] [--threads N]
 #                             [--cpu-frac 0.5] [--slots S] [--bin PATH] [--single-host HOST] [--dry-run]
 #                             [--background [--cores-per-gpu 8]] [-- extra dedup args]
 #   dedup_multinode.sh status --run RUN [--bin PATH] [--hostfile FILE | --hosts ...]
@@ -71,7 +71,15 @@ read_hosts() {
         tr ',' '\n' <<< "$HOSTS" | awk 'NF {print $1}'
     fi
 }
+if [[ -n $HOSTFILE && ! -r $HOSTFILE ]]; then echo "unreadable hostfile" >&2; exit 2; fi
 mapfile -t HOSTLIST < <(read_hosts)
+for h in "${HOSTLIST[@]}"; do
+    [[ $h =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.:@-]*$ ]] || { echo "invalid host: $h" >&2; exit 2; }
+done
+if [[ -n $SINGLE ]] && ! printf '%s\n' "${HOSTLIST[@]}" | grep -Fxq -- "$SINGLE"; then
+    echo "--single-host must be in the launch list" >&2
+    exit 2
+fi
 
 MY_IPS=" $(hostname -I 2>/dev/null) 127.0.0.1 ::1 "
 is_self() {  # by IP address, never by name
@@ -89,12 +97,31 @@ on_host() {  # on_host HOST CMD...: run a shell command there (locally if it is 
 q() { printf '%q ' "$@"; }
 
 case $CMD in
-start)
+check|start)
     [[ ${#HOSTLIST[@]} -gt 0 ]] || { echo "no hosts (--hostfile or --hosts)" >&2; exit 2; }
     [[ -f $RUN/plan.json ]] || { echo "$RUN/plan.json missing: run '$BIN dedup plan --run $RUN --sources ...' first" >&2; exit 2; }
     mkdir -p "$RUN/logs"
     # distinct hosts, their cores and memory
     mapfile -t UHOSTS < <(printf '%s\n' "${HOSTLIST[@]}" | awk '!seen[$0]++')
+    if [[ $DRY == 0 ]]; then
+        BIN=$(realpath "$BIN")
+        digest=$(sha256sum < "$BIN")
+        probe=$(mktemp -d "$RUN/.preflight.XXXXXXXX")
+        trap 'rm -rf -- "$probe"' EXIT
+        echo "$digest" > "$probe/expected"
+        for h in "${UHOSTS[@]}"; do
+            # Require read and write visibility in both directions before starting any worker.
+            cmd="set -e; cd $(q "$probe"); test -x $(q "$BIN"); sha256sum < $(q "$BIN") > $(q "$h.tmp"); cmp expected $(q "$h.tmp"); mv $(q "$h.tmp") $(q "$h.ok")"
+            if ! on_host "$h" "$cmd" || ! cmp -s "$probe/expected" "$probe/$h.ok"; then
+                echo "preflight failed on $h: check the shared run directory and binary" >&2
+                exit 1
+            fi
+            echo "preflight passed on $h"
+        done
+        rm -rf -- "$probe"
+        trap - EXIT
+    fi
+    [[ $CMD == check ]] && exit 0
     declare -A NPROC MEMKB
     for h in "${UHOSTS[@]}"; do
         if [[ $DRY == 1 ]] && ! is_self "$h"; then
@@ -148,6 +175,7 @@ status)
             pidf=$RUN/logs/$tag.pid
             [[ -f $pidf ]] || { echo "worker $tag: not started"; continue; }
             pid=$(cat "$pidf")
+            [[ $pid =~ ^[1-9][0-9]*$ ]] || { echo "invalid worker PID" >&2; exit 2; }
             st=$(on_host "$h" "kill -0 $pid 2>/dev/null && echo running || echo exited" 2>/dev/null || echo unreachable)
             echo "worker $tag: pid $pid $st; last: $(tail -n 1 "$RUN/logs/$tag.out" 2>/dev/null | cut -c1-150)"
         done
@@ -161,6 +189,7 @@ stop)
         pidf=$RUN/logs/$tag.pid
         [[ -f $pidf ]] || continue
         pid=$(cat "$pidf")
+        [[ $pid =~ ^[1-9][0-9]*$ ]] || { echo "invalid worker PID" >&2; exit 2; }
         # only the process this script started, and only if it is still tierdata-rs
         cmd="case \"\$(cat /proc/$pid/comm 2>/dev/null)\" in tierdata-rs*) kill $pid && echo stopped $tag pid $pid ;; *) echo $tag pid $pid not running ;; esac"
         if [[ $DRY == 1 ]]; then echo "[dry-run] $h: $cmd"; else on_host "$h" "$cmd"; fi

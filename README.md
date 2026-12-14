@@ -4,14 +4,29 @@ CPU tools for preparing LLM pretraining data, from raw web text to Megatron inde
 
 **Decide which documents are duplicates once.** Then rerun export with a different evaluation set, exclusion list or sequence policy. The original Parquet files stay intact, and each removal has a reason you can inspect.
 
-## Try it on five documents
+## Download
+
+[Linux x86_64 release](https://github.com/dongs0104/corpus-kit/releases/latest) · [Binary quick start](docs/binaries.md) · [Multi-node operation and coverage](docs/coverage.md)
+
+Download the archive and `SHA256SUMS` to the same directory. On Linux with Bash and `libxxhash.so.0`, run
+
+```bash
+sha256sum -c SHA256SUMS
+tar xzf corpus-kit-linux-x86_64.tar.gz
+cd corpus-kit-linux-x86_64
+./corpus-kit dedup all --sources "demo=$PWD/sample.parquet" --run runs/demo --threads 2 --partitions 4
+```
+
+The packaged executables need neither Python nor Rust installed. The launcher includes `clean`, `dedup`, `decontam`, `export`, `tokenize` and `multinode`.
+
+## Try the Python example from source
 
 Use Linux with stable Rust, Python 3.12 and xxHash 0.8+ (`libxxhash0` on Ubuntu). From the repository root, run
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install pyarrow numpy
+python -m pip install pyarrow
 cargo build --release --locked --manifest-path tierdata-rs/Cargo.toml
 python examples/curate.py runs/demo
 python scripts/check_export.py runs/demo/final
@@ -48,7 +63,7 @@ The stages work independently. For example, use `export --input` to filter an ex
 
 ## Verify
 
-With the build and Python environment above, run `bash scripts/verify_curation.sh`. It runs the Rust unit tests, the five-document example, export and Marin integration tests, and [multi-worker deduplication checks](tests/test_tierdata_dedup.sh). The fixtures require no external datasets. Install `datasketch` for optional MinHash reference comparisons.
+The Python example uses PyArrow for Parquet I/O. The full suite also uses NumPy for reference calculations. Install it with `python -m pip install numpy`, then run `bash scripts/verify_curation.sh`. It runs the Rust unit tests, the five-document example, export and Marin integration tests, and [multi-worker deduplication checks](tests/test_tierdata_dedup.sh). The fixtures require no external datasets. Install `datasketch` for optional MinHash reference comparisons.
 
 ## Related work
 

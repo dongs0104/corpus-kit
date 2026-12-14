@@ -32,6 +32,8 @@ def main(argv=None):
     ap.add_argument("--pt-tok", default="")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--work", default="")
+    ap.add_argument("--address", default="local", help="Ray cluster address with the work directory mounted on each node")
+    ap.add_argument("--expect-nodes", type=int, default=0)
     ap.add_argument("--engines", default="", help="comma-separated; default: rust,auto, plus gigatoken if installed")
     a = ap.parse_args(argv)
     try:
@@ -57,18 +59,22 @@ def main(argv=None):
             out = os.path.join(work, "ray-" + engine)
             cmd = [sys.executable, os.path.join(ROOT, "python", "pt_tokenize_ray.py"), "--src", data, "--out", out,
                    "--tokenizer", tok, "--eod", eod, "--parquet-chunk-mb", "0.02", "--pt-tok", pt_tok,
-                   "--threads-per-node", str(a.threads), "--address", "local", "--engine", engine]
+                   "--threads-per-node", str(a.threads), "--address", a.address, "--engine", engine]
             env = {k: v for k, v in os.environ.items() if k not in ("RAY_ADDRESS", "PT_TOK_ENGINE")}
             if engine == "rust":
                 env["PT_TOK_ENGINE"] = "hf"  # tokenizers in pt-tok whatever the build; the driver passes it as --engine
             r = subprocess.run(cmd, capture_output=True, text=True, env=env)
             if r.returncode:
                 raise Fail(f"ray driver ({engine}) exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-3000:]}")
+            if a.expect_nodes and json.loads(r.stdout.strip().splitlines()[-1])["nodes"] != a.expect_nodes:
+                raise Fail("unexpected Ray node count")
             for line in r.stdout.strip().splitlines():
                 if line.startswith(("gigatoken actors:", "pt-tok actors:")):
                     print(line)
                 if line.startswith("pt-tok actors:"):
                     infos = json.loads(line.split(":", 1)[1])
+                    if a.expect_nodes and len(infos) != a.expect_nodes:
+                        raise Fail(f"expected {a.expect_nodes} actors, got {len(infos)}")
                     want = "pt-tok: engine hf" if engine == "rust" or not gt_build else "pt-tok: engine gigatoken"
                     if not all((x.get("pt_tok") or "").startswith(want) for x in infos):
                         raise Fail(f"ray ({engine}): expected every node's pt-tok to report {want!r}: {infos}")
