@@ -117,11 +117,15 @@ impl Scratch {
 }
 #[derive(Default, Serialize, Deserialize, Debug)]
 struct Df {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_map: Option<BTreeMap<String, String>>,
     common: BTreeSet<u64>,
     local: BTreeMap<String, BTreeSet<u64>>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Spec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unmapped_rows: Option<u64>,
     version: u32,
     source_col: Option<String>,
     text_col: String,
@@ -136,6 +140,46 @@ pub struct Index {
     bloom: Bloom,
     df: Df,
 }
+impl Df {
+    fn group<'a>(
+        &'a self,
+        col: Option<&str>,
+        value: Option<&'a str>,
+        misses: Option<&AtomicU64>,
+    ) -> &'a str {
+        if let Some(map) = &self.source_map {
+            if let Some(key) = value.and_then(|v| map.get(v)) {
+                return key;
+            }
+            if let Some(n) = misses {
+                n.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        source(col, value)
+    }
+}
+
+fn read_map(path: &str) -> Result<BTreeMap<String, String>> {
+    let mut map = BTreeMap::new();
+    for (i, line) in fs::read_to_string(path)?.lines().enumerate() {
+        let invalid = || {
+            format!(
+                "expected unique raw value and group key at {path}:{}",
+                i + 1
+            )
+        };
+        let (raw, key) = line.split_once('\t').ok_or_else(invalid)?;
+        if raw.is_empty()
+            || key.is_empty()
+            || key.contains('\t')
+            || map.insert(raw.into(), key.into()).is_some()
+        {
+            return Err(invalid().into());
+        }
+    }
+    Ok(map)
+}
+
 type Hit = (&'static str, f64);
 impl Index {
     pub fn load(dir: &Path) -> Result<Self> {
@@ -184,7 +228,7 @@ impl Index {
     pub fn check(&self, sc: &mut Scratch, text: &str, value: Option<&str>) -> Option<Hit> {
         sc.df_common = false;
         sc.df_local = false;
-        let src = source(self.column(), value);
+        let src = self.df.group(self.column(), value, None);
         let local = self.df.local.get(src);
         let mut total = 0;
         let mut hits = 0;
@@ -421,6 +465,7 @@ fn entry<'a, T: Default>(m: &'a mut HashMap<String, T>, k: &str) -> &'a mut T {
 fn sample(
     path: &Path,
     spec: &Spec,
+    df: &Df,
     mut pos: HashMap<String, u64>,
     bloom: &Bloom,
 ) -> Result<Counts> {
@@ -435,7 +480,7 @@ fn sample(
         let tx = texts(&data);
         let mut rows = Vec::new();
         for i in 0..b.num_rows() {
-            let s = source(col, values.as_ref().and_then(|v| v.get(i)));
+            let s = df.group(col, values.as_ref().and_then(|v| v.get(i)), None);
             if let Some(p) = pos.get_mut(s) {
                 *p += 1;
                 if *p <= GLOBAL {
@@ -476,7 +521,8 @@ fn sample(
     })?;
     Ok(counts)
 }
-fn prepare(inputs: &[Input], spec: &Spec, bloom: &Bloom) -> Result<Df> {
+fn prepare(inputs: &[Input], spec: &mut Spec, bloom: &Bloom, mut df: Df) -> Result<Df> {
+    let misses = AtomicU64::new(0);
     let mut pos = HashMap::<String, u64>::new();
     let mut all = Counts::new();
     for group in inputs.chunks(256) {
@@ -491,7 +537,7 @@ fn prepare(inputs: &[Input], spec: &Spec, bloom: &Bloom) -> Result<Df> {
                         let a = string(&b, c)?;
                         let v = texts(&a);
                         for i in 0..b.num_rows() {
-                            *entry(&mut sizes, source(Some(c), v.get(i))) += 1;
+                            *entry(&mut sizes, df.group(Some(c), v.get(i), Some(&misses))) += 1;
                         }
                         Ok(())
                     })?;
@@ -523,14 +569,14 @@ fn prepare(inputs: &[Input], spec: &Spec, bloom: &Bloom) -> Result<Df> {
         }
         for stats in jobs
             .into_par_iter()
-            .map(|(path, p)| sample(path, spec, p, bloom))
+            .map(|(path, p)| sample(path, spec, &df, p, bloom))
             .collect::<Result<Vec<_>>>()?
         {
             all = merge(all, stats);
         }
     }
     let mut total = HashMap::<u64, (u64, u64)>::new();
-    let mut df = Df::default();
+    spec.unmapped_rows = df.source_map.as_ref().map(|_| misses.into_inner());
     for (s, stats) in all {
         let min = 5.max(stats.n / 200);
         let mut local = BTreeSet::new();
@@ -564,6 +610,7 @@ struct Scan<'a> {
     index: &'a Index,
     out: PathBuf,
     id: &'a str,
+    row_col: Option<&'a str>,
     rows: &'a AtomicU64,
 }
 impl Scan<'_> {
@@ -590,7 +637,7 @@ impl Scan<'_> {
                     let val = v.as_ref().and_then(|x| x.get(i));
                     self.index
                         .check(sc, tx.get(i).unwrap_or(""), val)
-                        .map(|(r, f)| (i, source(col, val), r, f))
+                        .map(|(r, f)| (i, self.index.df.group(col, val, None), r, f))
                 })
                 .flatten()
                 .collect();
@@ -599,12 +646,18 @@ impl Scan<'_> {
                     .get(i)
                     .filter(|x| !x.is_empty() && !x.contains(['\r', '\n']))
                     .ok_or("invalid drop ID")?;
-                hits.push((id.to_owned(), s.to_owned(), r, f));
+                hits.push((
+                    id.to_owned(),
+                    s.to_owned(),
+                    r,
+                    f,
+                    (n - b.num_rows() + i) as u64,
+                ));
             }
             Ok(())
         })?;
         self.input.verify()?;
-        let arr = RecordBatch::try_from_iter([
+        let mut columns = vec![
             (
                 "id",
                 Arc::new(StringArray::from_iter_values(hits.iter().map(|x| &x.0))) as ArrayRef,
@@ -621,7 +674,16 @@ impl Scan<'_> {
                 "score",
                 Arc::new(Float64Array::from_iter_values(hits.iter().map(|x| x.3))) as ArrayRef,
             ),
-        ])?;
+        ];
+        if let Some(name) = self.row_col {
+            columns.push((
+                name,
+                Arc::new(arrow::array::UInt64Array::from_iter_values(
+                    hits.iter().map(|x| x.4),
+                )),
+            ));
+        }
+        let arr = RecordBatch::try_from_iter(columns)?;
         let tmp = self.out.with_extension(format!(
             "{}.{}.tmp",
             crate::queue::hostname(),
@@ -659,13 +721,20 @@ pub fn run(args: &[String]) -> Result<()> {
         let allowed = match mode.as_str() {
             "build" => matches!(
                 key.as_str(),
-                "input" | "capacity" | "eval" | "eval-index" | "text-col" | "source-col"
+                "input"
+                    | "capacity"
+                    | "eval"
+                    | "eval-index"
+                    | "text-col"
+                    | "source-col"
+                    | "source-map"
             ),
             "scan" => matches!(
                 key.as_str(),
                 "out"
                     | "slots"
                     | "id-col"
+                    | "row-col"
                     | "no-wait"
                     | "max-tasks"
                     | "stale-sec"
@@ -721,7 +790,15 @@ pub fn run(args: &[String]) -> Result<()> {
                 return Err("Bloom size mismatch".into());
             }
             println!("Bloom ready {:.3}s", t.elapsed().as_secs_f64());
+            let mut df = Df::default();
+            if let Some(path) = m.get("source-map") {
+                if col.is_none() {
+                    return Err("--source-map needs a source column".into());
+                }
+                df.source_map = Some(read_map(path)?);
+            }
             let mut spec = Spec {
+                unmapped_rows: None,
                 version: 1,
                 capacity: cap,
                 source_col: col,
@@ -731,7 +808,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 files: b2b64(&manifest),
             };
             let start = Instant::now();
-            let d = serde_json::to_vec(&prepare(&inputs, &spec, &b)?)?;
+            let d = serde_json::to_vec(&prepare(&inputs, &mut spec, &b, df)?)?;
             println!("DF {:.3}s", start.elapsed().as_secs_f64());
             spec.df = b2b64(&d);
             fs::create_dir(dir)?;
@@ -752,7 +829,11 @@ pub fn run(args: &[String]) -> Result<()> {
             let out = Path::new(crate::req(&m, "out"));
             let id = m.get("id-col").map(String::as_str).unwrap_or("id");
             fs::create_dir_all(out)?;
-            let key = serde_json::to_vec(&(&index.spec, id))?;
+            let row_col = m.get("row-col").map(String::as_str);
+            let key = match row_col {
+                Some(col) => serde_json::to_vec(&(&index.spec, id, col))?,
+                None => serde_json::to_vec(&(&index.spec, id))?,
+            };
             let tmp = out.join(format!(
                 ".{}.{}.tmp",
                 crate::queue::hostname(),
@@ -778,6 +859,7 @@ pub fn run(args: &[String]) -> Result<()> {
                     index: &index,
                     out: out.join(format!("part-{i:08}.parquet")),
                     id,
+                    row_col,
                     rows: &rows,
                 })
                 .collect();

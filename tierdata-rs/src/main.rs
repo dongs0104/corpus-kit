@@ -11,8 +11,8 @@
 //!   tierdata-rs export (--pool DIR --decisions RUN/out/pool | --input GLOB) --out DIR
 //!       [--batch 64] [--threads 16] [--slots N] [--zstd 3] [--background]
 //!       [--decontam-index DIR] [--df-artifact df.json] [--seq-guard tag|drop|off] [--drop-ids FILE...]
-//!   tierdata-rs decontam build --input PARQUET_OR_DIR --eval TEXT_PARQUET_OR_JSONL --index DIR [--source-col NAME]
-//!   tierdata-rs decontam scan --index DIR --out DIR [--threads 16] [--slots 8] [--no-wait]
+//!   tierdata-rs decontam build --input PARQUET_OR_DIR --eval TEXT_PARQUET_OR_JSONL --index DIR [--source-col NAME] [--source-map TSV]
+//!   tierdata-rs decontam scan --index DIR --out DIR [--threads 16] [--slots 8] [--no-wait] [--row-col NAME]
 //!
 //!   tierdata-rs dedup <plan|all|STAGE|status|locate> --run <dir> [--threads 48] [--slots S]
 //!       STAGE: map bucket need gather verify cluster simgather sim simmerge write summary (all = plan if missing, then every stage)

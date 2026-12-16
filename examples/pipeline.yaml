@@ -1,0 +1,9 @@
+name: sample
+run_dir: out/pipeline
+hosts: [localhost]
+threads: 2
+input: {path: data/sample.parquet}
+stages:
+  dedup: {profile: marin, partitions: 4}
+  decontam: {eval: pipeline-eval.jsonl, capacity: 1000}
+  export: {filters: [dedup, decontam], batch: 1, out: out/pipeline/final}

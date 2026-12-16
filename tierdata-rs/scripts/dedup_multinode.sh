@@ -63,6 +63,21 @@ fi
 [[ -n $BIN || $CMD == stop ]] || { echo "no tierdata-rs binary: pass --bin (it must be at the same path on every host)" >&2; exit 2; }
 SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20)
 
+worker_args() {
+    args=(dedup "$STAGE" --run "$RUN")
+    [[ $BG == 1 ]] && args+=(--background)
+    [[ -n $SLOTS ]] && args+=(--slots "$SLOTS")
+    if [[ $1 == follower ]]; then args+=(--skip-single); fi
+    args+=("${EXTRA[@]}")
+}
+
+# A pipeline supervisor on each host owns the process lifetime and logs.
+if [[ $CMD == worker ]]; then
+    [[ -n $THREADS && -f $RUN/plan.json ]] || usage
+    worker_args leader  # supervisor passes --skip-single in EXTRA for followers
+    exec nice -n 10 "$BIN" "${args[@]}" --threads "$THREADS"
+fi
+
 # ---- host list
 read_hosts() {
     if [[ -n $HOSTFILE ]]; then
@@ -81,10 +96,9 @@ if [[ -n $SINGLE ]] && ! printf '%s\n' "${HOSTLIST[@]}" | grep -Fxq -- "$SINGLE"
     exit 2
 fi
 
-MY_IPS=" $(hostname -I 2>/dev/null) 127.0.0.1 ::1 "
+MY_IPS=" $(hostname -I 2>/dev/null || true) 127.0.0.1 ::1 "
 is_self() {  # by IP address, never by name
     local h=$1 ip
-    [[ $h == localhost ]] && return 0
     for ip in $(getent hosts "$h" | awk '{print $1}') $( [[ $h =~ ^[0-9.:]+$ ]] && echo "$h"); do
         [[ $MY_IPS == *" $ip "* || $ip == 127.* ]] && return 0
     done
@@ -148,11 +162,12 @@ check|start)
             # cores = min(nproc, cgroup cpu.max quota); minus CPG per GPU
             t="\$(q=\$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo max); g=\$(nvidia-smi -L 2>/dev/null | grep -c ^GPU || true); awk -v n=\$(nproc) -v q=\"\$q\" -v g=\$g -v r=$CPG -v c=$cnt 'BEGIN {split(q, a, \" \"); if (a[1] != \"max\" && a[2] > 0 && a[1] / a[2] < n) n = int(a[1] / a[2]); x = int((n - g * r) / c); print (x < 1 ? 1 : x)}')"
         else t="\$(awk -v n=\$(nproc) -v f=$CPU_FRAC -v c=$cnt 'BEGIN {x = int(n * f / c); print (x < 1 ? 1 : x)}')"; fi
-        args=(dedup "$STAGE" --run "$RUN")
-        [[ $BG == 1 ]] && args+=(--background)
-        [[ -n $SLOTS ]] && args+=(--slots "$SLOTS")
-        if [[ $h == "$SINGLE" && $single_done == 0 ]]; then single_done=1; else args+=(--skip-single); fi
-        args+=("${EXTRA[@]}")
+        if [[ $h == "$SINGLE" && $single_done == 0 ]]; then
+            worker_args leader
+            single_done=1
+        else
+            worker_args follower
+        fi
         nv=10; [[ $BG == 1 ]] && nv=19
         # braces: only the worker goes to the background (a backgrounded `cd && ...` list would keep ssh's output open).
         # A worker with the same tag that is still alive is left alone (its pid file is not overwritten).

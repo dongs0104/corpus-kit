@@ -78,6 +78,7 @@ Inspect `runs/demo/final/data/web/` for the kept rows, `drops/` under the same o
 
 | Goal | Entry point | Result |
 | --- | --- | --- |
+| Run curation from YAML and compare with Marin | [`corpus-kit pipeline`](docs/pipeline.md) | Filtered shards and a per-stage YAML record |
 | Clean English or Korean web text | [`tierdata-rs l1`](docs/reference.md#l1) | Cleaned shards and per-rule counters |
 | Find exact and near duplicates across sources | [`tierdata-rs dedup`](tierdata-rs/docs/dedup.md) | Per-row keep flags and cluster IDs |
 | Check overlap with local evaluations | [`tierdata-rs decontam`](docs/reference.md#v6-and-signature-experiments) | Reusable index or standalone flags |
