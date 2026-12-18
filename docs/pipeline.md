@@ -101,8 +101,10 @@ Run the command once on the head. `plan` prints every invocation without creatin
 The supervisor substitutes `{threads}` on each host. Set `threads` to a positive integer per worker or
 leave it at `auto` for the smaller of CPU affinity and the cgroup v2 cpu.max quota, minus four, minimum one.
 
-The first local worker (otherwise the first listed worker) plans dedup, handles cluster and simmerge,
-and builds the evaluation index under a build lock. All workers share the dedup, scan and export queues.
+The first local worker (otherwise the first listed worker) plans dedup and handles cluster and simmerge.
+All workers share the dedup, index build, scan and export queues. The index build splits into
+claim-queue stages under `run_dir/index.work` (Bloom, per-chunk source row counts, per-chunk DF samples,
+one merge) and writes the same bytes as a one-host build; a worker can join or die at any point.
 The head waits at each step. Failure or SIGTERM requests a stop through the shared attempt directory.
 Workers signal their process groups and allow 30 seconds to exit.
 `status` shows attempts, latest worker log lines, dedup queue progress and completed scan files and export batches.

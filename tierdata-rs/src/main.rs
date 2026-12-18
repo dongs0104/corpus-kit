@@ -12,6 +12,8 @@
 //!       [--batch 64] [--threads 16] [--slots N] [--zstd 3] [--background]
 //!       [--decontam-index DIR] [--df-artifact df.json] [--seq-guard tag|drop|off] [--drop-ids FILE...]
 //!   tierdata-rs decontam build --input PARQUET_OR_DIR --eval TEXT_PARQUET_OR_JSONL --index DIR [--source-col NAME] [--source-map TSV]
+//!       [--work DIR [--slots 4] [--stale-sec 600] [--heartbeat-sec 30] [--poll-sec 5]]   (cooperative build: run the same
+//!       command on any number of hosts that share DIR; identical output to a one-process build)
 //!   tierdata-rs decontam scan --index DIR --out DIR [--threads 16] [--slots 8] [--no-wait] [--row-col NAME]
 //!
 //!   tierdata-rs dedup <plan|all|STAGE|status|locate> --run <dir> [--threads 48] [--slots S]

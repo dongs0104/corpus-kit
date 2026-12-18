@@ -152,8 +152,10 @@ def commands(cfg, nodes):
     if "source_col" in inp:
         build.setdefault("source_col", inp["source_col"])
     options = [arg for k, v in build.items() for arg in ("--" + k.replace("_", "-"), v)]
-    yield "decontam", "build", [([BIN, "decontam", "build", "--input", pool, "--index", index,
-                                  *options, *threads], nodes[0])]
+    # Every host joins the build through claim queues in index.work; the result equals a one-host build.
+    build = [BIN, "decontam", "build", "--input", pool, "--index", index, "--work", root / "index.work",
+             *options, *poll, *threads]
+    yield "decontam", "build", [(build, n) for n in nodes]
     scan = [BIN, "decontam", "scan", "--row-col", "row", "--index", index, "--out", root / "scan", *poll, *threads]
     yield "decontam", "scan", [(scan, n) for n in nodes]
     export = [BIN, "export", "--pool", pool, "--decisions", run / "out/pool", "--decontam-index",

@@ -115,14 +115,14 @@ impl Scratch {
         }
     }
 }
-#[derive(Default, Serialize, Deserialize, Debug)]
+#[derive(Default, Serialize, Deserialize, Debug, Clone)]
 struct Df {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_map: Option<BTreeMap<String, String>>,
     common: BTreeSet<u64>,
     local: BTreeMap<String, BTreeSet<u64>>,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 struct Spec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unmapped_rows: Option<u64>,
@@ -521,62 +521,43 @@ fn sample(
     })?;
     Ok(counts)
 }
-fn prepare(inputs: &[Input], spec: &mut Spec, bloom: &Bloom, mut df: Df) -> Result<Df> {
-    let misses = AtomicU64::new(0);
-    let mut pos = HashMap::<String, u64>::new();
-    let mut all = Counts::new();
-    for group in inputs.chunks(256) {
-        // Preserve sorted file order even when workers finish out of order.
-        let sizes: Vec<HashMap<String, u64>> = group
-            .par_iter()
-            .map(|f| -> Result<_> {
-                f.verify()?;
-                let mut sizes = HashMap::new();
-                if let Some(c) = spec.source_col.as_deref() {
-                    batches(&f.path, &[c], |b| {
-                        let a = string(&b, c)?;
-                        let v = texts(&a);
-                        for i in 0..b.num_rows() {
-                            *entry(&mut sizes, df.group(Some(c), v.get(i), Some(&misses))) += 1;
-                        }
-                        Ok(())
-                    })?;
-                } else {
-                    sizes.insert(
-                        "all".to_owned(),
-                        ParquetRecordBatchReaderBuilder::try_new(File::open(&f.path)?)?
-                            .metadata()
-                            .file_metadata()
-                            .num_rows() as u64,
-                    );
-                }
-                Ok(sizes)
-            })
-            .collect::<Result<_>>()?;
-        let mut jobs = vec![];
-        for (f, size) in group.iter().zip(sizes) {
-            let mut start = HashMap::new();
-            for (s, n) in size {
-                let p = entry(&mut pos, &s);
-                if *p < GLOBAL {
-                    start.insert(s, *p);
-                }
-                *p += n;
+fn sizes_of(f: &Input, spec: &Spec, df: &Df, misses: &AtomicU64) -> Result<HashMap<String, u64>> {
+    f.verify()?;
+    let mut sizes = HashMap::new();
+    if let Some(c) = spec.source_col.as_deref() {
+        batches(&f.path, &[c], |b| {
+            let a = string(&b, c)?;
+            let v = texts(&a);
+            for i in 0..b.num_rows() {
+                *entry(&mut sizes, df.group(Some(c), v.get(i), Some(misses))) += 1;
             }
-            if !start.is_empty() {
-                jobs.push((&f.path, start));
-            }
-        }
-        for stats in jobs
-            .into_par_iter()
-            .map(|(path, p)| sample(path, spec, &df, p, bloom))
-            .collect::<Result<Vec<_>>>()?
-        {
-            all = merge(all, stats);
-        }
+            Ok(())
+        })?;
+    } else {
+        sizes.insert(
+            "all".to_owned(),
+            ParquetRecordBatchReaderBuilder::try_new(File::open(&f.path)?)?
+                .metadata()
+                .file_metadata()
+                .num_rows() as u64,
+        );
     }
+    Ok(sizes)
+}
+// Rows of each source before this file, for sources still below GLOBAL. Files must be visited in sorted order.
+fn starts(pos: &mut HashMap<String, u64>, size: HashMap<String, u64>) -> HashMap<String, u64> {
+    let mut start = HashMap::new();
+    for (s, n) in size {
+        let p = entry(pos, &s);
+        if *p < GLOBAL {
+            start.insert(s, *p);
+        }
+        *p += n;
+    }
+    start
+}
+fn finish(all: Counts, pos: &HashMap<String, u64>, mut df: Df) -> Df {
     let mut total = HashMap::<u64, (u64, u64)>::new();
-    spec.unmapped_rows = df.source_map.as_ref().map(|_| misses.into_inner());
     for (s, stats) in all {
         let min = 5.max(stats.n / 200);
         let mut local = BTreeSet::new();
@@ -603,7 +584,348 @@ fn prepare(inputs: &[Input], spec: &mut Spec, bloom: &Bloom, mut df: Df) -> Resu
         df.common.len(),
         df.local.values().map(BTreeSet::len).sum::<usize>()
     );
-    Ok(df)
+    df
+}
+fn prepare(inputs: &[Input], spec: &mut Spec, bloom: &Bloom, df: Df) -> Result<Df> {
+    let misses = AtomicU64::new(0);
+    let mut pos = HashMap::<String, u64>::new();
+    let mut all = Counts::new();
+    for group in inputs.chunks(256) {
+        // Preserve sorted file order even when workers finish out of order.
+        let sizes: Vec<HashMap<String, u64>> = group
+            .par_iter()
+            .map(|f| sizes_of(f, spec, &df, &misses))
+            .collect::<Result<_>>()?;
+        let mut jobs = vec![];
+        for (f, size) in group.iter().zip(sizes) {
+            let start = starts(&mut pos, size);
+            if !start.is_empty() {
+                jobs.push((&f.path, start));
+            }
+        }
+        for stats in jobs
+            .into_par_iter()
+            .map(|(path, p)| sample(path, spec, &df, p, bloom))
+            .collect::<Result<Vec<_>>>()?
+        {
+            all = merge(all, stats);
+        }
+    }
+    spec.unmapped_rows = df.source_map.as_ref().map(|_| misses.into_inner());
+    Ok(finish(all, &pos, df))
+}
+
+// ---- Distributed build (--work DIR): any number of processes on hosts sharing DIR cooperate through claim queues.
+// Stages: bloom (one task) -> per-chunk source row counts -> per-chunk DF samples -> merge (one task, writes the index).
+// Sums are order independent and file order is fixed by sorting, so the index is byte identical to a single-process build.
+const CHUNK: usize = 64;
+
+fn write_atomic(path: &Path, data: &[u8], claim: &Claim) -> std::result::Result<(), String> {
+    let tmp = path.with_extension(format!("{}.{}.tmp", crate::queue::hostname(), std::process::id()));
+    fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    if !claim.check_owned() {
+        let _ = fs::remove_file(&tmp);
+        return Err("claim lost".into());
+    }
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn put(out: &mut Vec<u8>, x: u64) {
+    out.extend_from_slice(&x.to_le_bytes());
+}
+fn encode(counts: &Counts) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut keys: Vec<_> = counts.keys().collect();
+    keys.sort();
+    put(&mut out, keys.len() as u64);
+    for k in keys {
+        let st = &counts[k];
+        put(&mut out, k.len() as u64);
+        out.extend_from_slice(k.as_bytes());
+        put(&mut out, st.n);
+        put(&mut out, st.df.len() as u64);
+        let mut hs: Vec<_> = st.df.iter().collect();
+        hs.sort_unstable();
+        for (&h, &(x, y)) in hs {
+            put(&mut out, h);
+            put(&mut out, x);
+            put(&mut out, y);
+        }
+    }
+    out
+}
+fn take<'a>(data: &'a [u8], i: &mut usize, n: usize) -> Result<&'a [u8]> {
+    let b = data.get(*i..*i + n).ok_or("truncated DF counts")?;
+    *i += n;
+    Ok(b)
+}
+fn get(data: &[u8], i: &mut usize) -> Result<u64> {
+    Ok(u64::from_le_bytes(take(data, i, 8)?.try_into().unwrap()))
+}
+fn decode(data: &[u8]) -> Result<Counts> {
+    let mut i = 0;
+    let mut counts = Counts::new();
+    for _ in 0..get(data, &mut i)? {
+        let len = get(data, &mut i)? as usize;
+        let name = std::str::from_utf8(take(data, &mut i, len)?)?.to_owned();
+        let st = entry(&mut counts, &name);
+        st.n = get(data, &mut i)?;
+        let m = get(data, &mut i)? as usize;
+        st.df.reserve(m);
+        for _ in 0..m {
+            let (h, x, y) = (get(data, &mut i)?, get(data, &mut i)?, get(data, &mut i)?);
+            st.df.insert(h, (x, y));
+        }
+    }
+    if i != data.len() {
+        return Err("trailing bytes in DF counts".into());
+    }
+    Ok(counts)
+}
+
+#[derive(Serialize, Deserialize)]
+struct ChunkSizes {
+    files: Vec<Vec<(String, u64)>>,
+    misses: u64,
+}
+
+struct Work<'a> {
+    kind: &'static str,
+    chunk: usize,
+    out: PathBuf,
+    run: Box<dyn Fn() -> Result<Vec<u8>> + Send + Sync + 'a>,
+}
+impl Task for Work<'_> {
+    fn id(&self) -> String {
+        format!("{}-{:06}", self.kind, self.chunk)
+    }
+    fn is_done(&self) -> bool {
+        self.out.is_file()
+    }
+    fn run(&self, claim: &Claim) -> std::result::Result<String, String> {
+        let data = (self.run)().map_err(|e| format!("{}: {e}", self.id()))?;
+        write_atomic(&self.out, &data, claim)?;
+        Ok(format!("{} bytes", data.len()))
+    }
+}
+
+struct Opts {
+    slots: usize,
+    stale: Duration,
+    heartbeat: Duration,
+    poll: Duration,
+}
+fn queue(work: &Path, stage: &str, o: &Opts, slots: usize) -> Queue {
+    Queue::new(
+        QueueOpts {
+            claims_dir: work.join("claims").join(stage),
+            slots,
+            max_tasks: 0,
+            shard: None,
+            wait: true,
+            stale: o.stale,
+            heartbeat: o.heartbeat,
+            poll: o.poll,
+        },
+        Arc::new(Log::open(&work.join("logs"))),
+    )
+}
+fn all_done(q: &Queue, tasks: &[Work], stage: &str) -> Result<()> {
+    let (_, failed) = q.run_all(tasks);
+    if failed > 0 || tasks.iter().any(|t| !t.is_done()) {
+        return Err(format!("decontam build stage {stage} failed").into());
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_work(
+    work: &Path,
+    dir: &Path,
+    inputs: &[Input],
+    manifest: &[u8],
+    mut spec: Spec,
+    df: Df,
+    eval: (Option<&String>, Option<&String>),
+    o: &Opts,
+) -> Result<()> {
+    let t = Instant::now();
+    for sub in ["sizes", "counts"] {
+        fs::create_dir_all(work.join(sub))?;
+    }
+    // Every cooperating process must agree on the inputs and settings.
+    let key = serde_json::to_vec(&(
+        &spec.capacity,
+        &spec.source_col,
+        &spec.text_col,
+        spec.files,
+        &df.source_map,
+        eval,
+        CHUNK,
+    ))?;
+    let tmp = work.join(format!(".{}.{}.tmp", crate::queue::hostname(), std::process::id()));
+    fs::write(&tmp, &key)?;
+    let stamp = work.join("build.json");
+    if let Err(e) = fs::hard_link(&tmp, &stamp) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(e.into());
+        }
+    }
+    fs::remove_file(tmp)?;
+    if fs::read(&stamp)? != key {
+        return Err("work directory belongs to a different decontam build".into());
+    }
+    let cap = spec.capacity;
+    let bloom_path = work.join("bloom");
+    let bloom_task = Work {
+        kind: "bloom",
+        chunk: 0,
+        out: bloom_path.clone(),
+        run: Box::new(move || {
+            let b = match eval {
+                (Some(p), None) => make_bloom(Path::new(p), cap)?,
+                (None, Some(p)) => Bloom(fs::read(p)?),
+                _ => return Err("provide --eval or --eval-index".into()),
+            };
+            Ok(b.0)
+        }),
+    };
+    all_done(&queue(work, "bloom", o, 1), std::slice::from_ref(&bloom_task), "bloom")?;
+    let bloom = Bloom(fs::read(&bloom_path)?);
+    if bloom.0.len() != Bloom::size(cap) {
+        return Err("Bloom size mismatch".into());
+    }
+    spec.bloom = b2b64(&bloom.0);
+    println!("Bloom ready {:.3}s", t.elapsed().as_secs_f64());
+
+    let chunks: Vec<&[Input]> = inputs.chunks(CHUNK).collect();
+    let (spec_ref, df_ref, bloom_ref) = (&spec, &df, &bloom);
+    let sizes: Vec<Work> = chunks
+        .iter()
+        .enumerate()
+        .map(|(k, group)| Work {
+            kind: "sizes",
+            chunk: k,
+            out: work.join("sizes").join(format!("{k:06}.json")),
+            run: Box::new(move || {
+                let misses = AtomicU64::new(0);
+                let files = group
+                    .par_iter()
+                    .map(|f| {
+                        let mut v: Vec<_> = sizes_of(f, spec_ref, df_ref, &misses)?.into_iter().collect();
+                        v.sort();
+                        Ok(v)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(serde_json::to_vec(&ChunkSizes { files, misses: misses.into_inner() })?)
+            }),
+        })
+        .collect();
+    all_done(&queue(work, "sizes", o, o.slots), &sizes, "sizes")?;
+    println!("sizes ready {:.3}s", t.elapsed().as_secs_f64());
+
+    let mut pos = HashMap::<String, u64>::new();
+    let mut misses = 0;
+    let mut jobs: Vec<Vec<(usize, HashMap<String, u64>)>> = vec![];
+    for (k, task) in sizes.iter().enumerate() {
+        let c: ChunkSizes = serde_json::from_slice(&fs::read(&task.out)?)?;
+        if c.files.len() != chunks[k].len() {
+            return Err(format!("{}: wrong file count", task.out.display()).into());
+        }
+        misses += c.misses;
+        let mut chunk_jobs = vec![];
+        for (j, size) in c.files.into_iter().enumerate() {
+            let start = starts(&mut pos, size.into_iter().collect());
+            if !start.is_empty() {
+                chunk_jobs.push((j, start));
+            }
+        }
+        jobs.push(chunk_jobs);
+    }
+    let samples: Vec<Work> = jobs
+        .into_iter()
+        .enumerate()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| {
+            let group = chunks[k];
+            Work {
+                kind: "counts",
+                chunk: k,
+                out: work.join("counts").join(format!("{k:06}.bin")),
+                run: Box::new(move || {
+                    let all = v
+                        .par_iter()
+                        .map(|(j, p)| sample(&group[*j].path, spec_ref, df_ref, p.clone(), bloom_ref))
+                        .try_reduce(Counts::new, |a, b| Ok(merge(a, b)))?;
+                    Ok(encode(&all))
+                }),
+            }
+        })
+        .collect();
+    all_done(&queue(work, "counts", o, o.slots), &samples, "counts")?;
+    println!("samples ready {:.3}s", t.elapsed().as_secs_f64());
+
+    let outs: Vec<PathBuf> = samples.iter().map(|w| w.out.clone()).collect();
+    let pos_ref = &pos;
+    let merge_task = MergeTask {
+        dir,
+        run: Box::new(move || {
+            let mut all = Counts::new();
+            for p in &outs {
+                all = merge(all, decode(&fs::read(p)?)?);
+            }
+            let mut spec = Spec { unmapped_rows: None, ..spec_ref.clone() };
+            spec.unmapped_rows = df_ref.source_map.as_ref().map(|_| misses);
+            let df = finish(all, pos_ref, df_ref.clone());
+            let d = serde_json::to_vec(&df)?;
+            spec.df = b2b64(&d);
+            let tmp = dir.with_file_name(format!(
+                ".{}.{}.{}.tmp",
+                dir.file_name().unwrap().to_string_lossy(),
+                crate::queue::hostname(),
+                std::process::id()
+            ));
+            fs::create_dir(&tmp)?;
+            fs::write(tmp.join("bloom"), &bloom_ref.0)?;
+            fs::write(tmp.join("files.json"), manifest)?;
+            fs::write(tmp.join("df.json"), d)?;
+            fs::write(tmp.join("index.json"), serde_json::to_vec(&spec)?)?;
+            Ok(tmp)
+        }),
+    };
+    all_done_merge(&queue(work, "merge", o, 1), &merge_task)?;
+    println!("build {:.3}s", t.elapsed().as_secs_f64());
+    Ok(())
+}
+
+struct MergeTask<'a> {
+    dir: &'a Path,
+    run: Box<dyn Fn() -> Result<PathBuf> + Send + Sync + 'a>,
+}
+impl Task for MergeTask<'_> {
+    fn id(&self) -> String {
+        "merge".into()
+    }
+    fn is_done(&self) -> bool {
+        self.dir.join("index.json").is_file()
+    }
+    fn run(&self, claim: &Claim) -> std::result::Result<String, String> {
+        let tmp = (self.run)().map_err(|e| format!("merge: {e}"))?;
+        if !claim.check_owned() {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err("claim lost".into());
+        }
+        // A directory rename is atomic: the index appears complete or not at all.
+        fs::rename(&tmp, self.dir).map_err(|e| format!("merge: {e}"))?;
+        Ok("index written".into())
+    }
+}
+fn all_done_merge(q: &Queue, task: &MergeTask) -> Result<()> {
+    let (_, failed) = q.run_all(std::slice::from_ref(task));
+    if failed > 0 || !task.is_done() {
+        return Err("decontam build stage merge failed".into());
+    }
+    Ok(())
 }
 struct Scan<'a> {
     input: &'a Input,
@@ -728,6 +1050,11 @@ pub fn run(args: &[String]) -> Result<()> {
                     | "text-col"
                     | "source-col"
                     | "source-map"
+                    | "work"
+                    | "slots"
+                    | "stale-sec"
+                    | "heartbeat-sec"
+                    | "poll-sec"
             ),
             "scan" => matches!(
                 key.as_str(),
@@ -778,8 +1105,40 @@ pub fn run(args: &[String]) -> Result<()> {
                     .map(|_| "bucket".to_owned()),
             };
             let manifest = serde_json::to_vec(&inputs)?;
+            let work = m.get("work").map(Path::new);
+            if work.is_some() && dir.join("index.json").is_file() {
+                println!("index already built");
+                return Ok(());
+            }
             if dir.exists() {
                 return Err("index directory already exists".into());
+            }
+            if let Some(work) = work {
+                let mut df = Df::default();
+                if let Some(path) = m.get("source-map") {
+                    if col.is_none() {
+                        return Err("--source-map needs a source column".into());
+                    }
+                    df.source_map = Some(read_map(path)?);
+                }
+                let spec = Spec {
+                    unmapped_rows: None,
+                    version: 1,
+                    capacity: cap,
+                    source_col: col,
+                    text_col: m.get("text-col").cloned().unwrap_or("text".into()),
+                    bloom: 0,
+                    df: 0,
+                    files: b2b64(&manifest),
+                };
+                let seconds = |k, d| Duration::from_secs(crate::num(&m, k, d) as u64);
+                let o = Opts {
+                    slots: crate::num(&m, "slots", 4).max(1),
+                    stale: seconds("stale-sec", 600),
+                    heartbeat: seconds("heartbeat-sec", 30),
+                    poll: seconds("poll-sec", 5),
+                };
+                return build_work(work, dir, &inputs, &manifest, spec, df, (m.get("eval"), m.get("eval-index")), &o);
             }
             let b = match (m.get("eval"), m.get("eval-index")) {
                 (Some(p), None) => make_bloom(Path::new(p), cap)?,
