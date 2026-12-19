@@ -64,7 +64,8 @@ class Pipeline(unittest.TestCase):
                 self.cfg["hosts"] = dict(hostfile="hosts")
             plan = self.cli("plan")
             self.assertFalse(root.exists())
-            self.assertEqual(plan.count("--skip-single"), count - 1)
+            self.assertEqual(plan.count("--skip-single"), 0)
+            self.assertEqual(plan.count("--then"), count)
             message = self.cli("run")
             if count == 3:
                 self.assertIn("skipping unresolved host missing.invalid", message)
@@ -103,13 +104,13 @@ class Pipeline(unittest.TestCase):
         # Exercise SSH quoting, failure propagation and cancellation entirely locally.
         for name, body in {
             "getent": 'if [ "$2" = localhost ]; then echo "127.0.0.1 localhost"; else echo "192.0.2.1 peer"; fi',
-            "ssh": 'test "$2" = BatchMode=yes || exit 3\nexec sh -c "$6"',
+            "ssh": 'test "$2" = BatchMode=yes || exit 3\nPEER=1 exec sh -c "$6"',
             "binary": '''
 if [ "$2" = all ]; then
-    case "$*" in
-        *--skip-single*) touch "$TEST_DIR/started"; sleep 60 ;;
-        *) if [ -f "$TEST_DIR/fail" ]; then exit 17; fi; sleep 60 ;;
-    esac
+    if [ -n "$PEER" ]; then touch "$TEST_DIR/started"; sleep 60
+    elif [ -f "$TEST_DIR/fail" ]; then exit 17
+    else sleep 60
+    fi
 else
     exec "$REAL_BIN" "$@"
 fi''',
@@ -139,12 +140,38 @@ fi''',
                 self.assertIn(b"worker failed" if fail else b"interrupted", message)
             group = max((root / "attempts/dedup").glob("*-all"))
             self.assertTrue((group / "stop").exists())
-            self.assertFalse((root / "index").exists())
+            self.assertEqual(json.loads((root / "state.json").read_text())["completed"], [])
         self.assertTrue((self.work / "started").exists())
         self.assertIn("code", json.loads((min((root / "attempts/dedup").glob("*-all")) / "1.json").read_text()))
         env["TIERDATA_RS"] = env["REAL_BIN"]
         subprocess.run([KIT, "pipeline", "run", "--config", path], env=env, check=True, timeout=60)
         self.assertEqual(yaml.safe_load((root / "record.yaml").read_text())["totals"]["surviving_rows"], 44)
+
+    def test_single_stage_election(self):
+        # cluster and simmerge wait while a fresher worker offers more memory, and run here once it is gone.
+        run = self.work / "dedup"
+        subprocess.run([BIN, "dedup", "plan", "--run", run, "--sources", f"pool={self.cfg['input']['path']}",
+                        "--id-col", "id", "--threads", "2"], check=True, capture_output=True)
+        (run / "workers").mkdir()
+        bigger = run / "workers" / "bigger-1"
+        bigger.write_text("mem=999999999999999\nskip=0\n")
+        env = dict(os.environ, TIERDATA_MEM_LIMIT="1000")
+        with subprocess.Popen([BIN, "dedup", "all", "--run", run, "--threads", "2", "--poll-sec", "1",
+                               "--stale-sec", "30"], env=env, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE, text=True) as p:
+            log = ""
+            for _ in range(600):
+                log = "".join(f.read_text() for f in (run / "logs").glob("*.log")) if (run / "logs").exists() else ""
+                if "offers the most memory" in log or p.poll() is not None:
+                    break
+                time.sleep(.05)
+            self.assertIn("cluster: bigger-1 offers the most memory, waiting for it", log)
+            self.assertFalse((run / "cluster/stats.json").exists())
+            bigger.unlink()
+            self.assertEqual(p.wait(timeout=60), 0, p.stderr.read())
+        stages = [json.loads(line) for line in (run / "stages.jsonl").read_text().splitlines()]
+        self.assertEqual({r["pid"] for r in stages if r["stage"] in ("cluster", "simmerge")}, {p.pid})
+        self.assertEqual(list((run / "workers").iterdir()), [])
 
     def test_overlapping_flags(self):
         pool = self.work / "docs.parquet"

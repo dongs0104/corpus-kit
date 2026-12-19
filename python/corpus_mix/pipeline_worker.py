@@ -17,15 +17,33 @@ def atomic(path, content):
 
 def auto_threads():
     cores = len(os.sched_getaffinity(0))
+    return max(1, min(cores, cpu_quota() or cores) - 4)
+
+
+def cpu_quota():
+    """CPUs granted by the cgroup quota, or None without a quota."""
     quota = Path("/sys/fs/cgroup/cpu.max")
     if quota.exists():
         limit, period = quota.read_text().split()
         if limit != "max":
-            cores = min(cores, int(limit) // int(period))
-    return max(1, cores - 4)
+            return max(1, int(limit) // int(period))
+    return None
+
+
+def pin_to_quota():
+    """With a CPU quota below the CPUs this process may use, keep to the first quota-many CPUs.
+
+    Idle-priority work (decontam next to dedup) only runs on a CPU that normal work leaves idle, but on extra CPUs
+    beyond the quota it would still spend the shared quota and throttle the normal work. Every job of the host picks
+    the same CPUs, so idle work can only fill gaps."""
+    cpus = sorted(os.sched_getaffinity(0))
+    quota = cpu_quota()
+    if quota and quota < len(cpus):
+        os.sched_setaffinity(0, cpus[:quota])
 
 
 def supervise(marker, host, threads, *args):
+    """Run args, or several commands separated by --then one after another, until one fails or a stop arrives."""
     stop = False
 
     def cancel(*_):
@@ -35,30 +53,44 @@ def supervise(marker, host, threads, *args):
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, cancel)
     marker = Path(marker)
+    pin_to_quota()
+    # No core files: a crashed worker with hundreds of GB resident would write them into the pod's disk.
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     threads = auto_threads() if threads == "auto" else int(threads)
-    command = [str(threads) if a == "{threads}" else a for a in args]
+    commands, current = [], []
+    for a in args:
+        if a == "--then":
+            commands.append(current)
+            current = []
+        else:
+            current.append(str(threads) if a == "{threads}" else a)
+    commands.append(current)
     info = dict(host=host, threads=threads, start=time.time())
     atomic(marker, json.dumps(info))
-    if stop or (marker.parent / "stop").exists():
-        atomic(marker, json.dumps(dict(info, code=1, end=time.time(), cpu=0)))
-        return 1
-    proc = subprocess.Popen(command, start_new_session=True)
-    deadline = None
-    while proc.poll() is None:
-        if deadline is None and (stop or (marker.parent / "stop").exists()):
-            os.killpg(proc.pid, signal.SIGTERM)
-            deadline = time.monotonic() + 30
-        if deadline and time.monotonic() > deadline:
-            os.killpg(proc.pid, signal.SIGKILL)
-        try:
-            proc.wait(timeout=0.2)
-        except subprocess.TimeoutExpired:
-            pass
+    code = 0
+    for command in commands:
+        if stop or (marker.parent / "stop").exists():
+            code = 1
+            break
+        proc = subprocess.Popen(command, start_new_session=True)
+        deadline = None
+        while proc.poll() is None:
+            if deadline is None and (stop or (marker.parent / "stop").exists()):
+                os.killpg(proc.pid, signal.SIGTERM)
+                deadline = time.monotonic() + 30
+            if deadline and time.monotonic() > deadline:
+                os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                proc.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                pass
+        code = proc.returncode if deadline is None else 1
+        if code:
+            break
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-    info.update(end=time.time(), cpu=usage.ru_utime + usage.ru_stime,
-                code=proc.returncode if deadline is None else 1)
+    info.update(end=time.time(), cpu=usage.ru_utime + usage.ru_stime, code=code)
     atomic(marker, json.dumps(info))
-    return info["code"]
+    return code
 
 
 def normalize(src, out, id_col, text_col):

@@ -1070,7 +1070,7 @@ pub fn run(args: &[String]) -> Result<()> {
             ),
             _ => false,
         };
-        if !allowed && !matches!(key.as_str(), "threads" | "index") {
+        if !allowed && !matches!(key.as_str(), "threads" | "index" | "background") {
             return Err(format!("unexpected option --{key} for decontam {mode}").into());
         }
     }
@@ -1078,6 +1078,10 @@ pub fn run(args: &[String]) -> Result<()> {
     let slots = crate::num(&m, "slots", threads.div_ceil(2).clamp(1, 32));
     if threads == 0 || slots == 0 {
         return Err("threads and slots must be positive".into());
+    }
+    if m.contains_key("background") {
+        // before any worker thread exists: rayon threads inherit SCHED_IDLE and only use CPU that others leave idle
+        eprintln!("{}", crate::guard::lower_priority());
     }
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)

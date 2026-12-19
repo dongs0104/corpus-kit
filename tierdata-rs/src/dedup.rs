@@ -71,7 +71,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -5132,6 +5132,114 @@ fn wait_done<T: Task>(stage: &str, t: &T, o: &RunOpts, log: &Arc<Log>) -> Result
     Ok(())
 }
 
+/// Map slots when --slots is not given. A map task runs its row groups in parallel, so a fixed 4 tasks left most threads
+/// idle on wide hosts (Marin-size files have about 11 row groups: 44 busy threads out of 102). Run enough tasks to give
+/// every thread a row group, at least 4, and at most one per 3 GiB of the memory limit (peak RSS was about 2.4 GB per
+/// running task).
+pub fn map_slots(plan: &Plan, threads: usize, mem: u64) -> usize {
+    let n = plan.maps.len().max(1);
+    let units: usize = (0..plan.maps.len()).map(|t| plan.segs(t).iter().map(|s| s.2 - s.1).sum::<usize>()).sum();
+    let per = (units / n).max(1);
+    let by_mem = (mem / (3 << 30)).max(1) as usize;
+    threads.div_ceil(per).max(4).min(by_mem)
+}
+
+/// Memory this worker offers for single-task stages: TIERDATA_MEM_LIMIT (bytes) if set, else min(MemTotal, cgroup memory.max).
+fn offered_mem() -> u64 {
+    std::env::var("TIERDATA_MEM_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or_else(crate::guard::mem_limit)
+}
+
+fn worker_name() -> String {
+    format!("{}-{}", queue::hostname(), std::process::id())
+}
+
+/// Presence of one worker in run/workers: a file with its memory limit whose mtime a thread keeps fresh. The alive
+/// worker with the most memory runs the single-task stages (cluster, simmerge) and the others wait for it, so those
+/// stages land on the largest host whatever order the workers started in. --skip-single workers register as never
+/// eligible. Removed on drop; a killed worker drops out after --stale-sec.
+pub struct Presence {
+    path: PathBuf,
+    stop: Arc<AtomicBool>,
+    hb: Option<std::thread::JoinHandle<()>>,
+}
+
+pub fn register(run: &Path, o: &RunOpts) -> Result<Presence, String> {
+    let dir = run.join("workers");
+    fs::create_dir_all(&dir).map_err(io)?;
+    let path = dir.join(worker_name());
+    let body = format!("mem={}\nskip={}\nthreads={}\nstarted={}\n", offered_mem(), o.skip_single as u8, o.threads, queue::now_str());
+    write_atomic(&path, body.as_bytes())?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let (p, s, every) = (path.clone(), stop.clone(), std::time::Duration::from_secs(o.heartbeat.max(1)));
+    let hb = std::thread::spawn(move || {
+        while !s.load(Ordering::SeqCst) {
+            std::thread::park_timeout(every);
+            if let Ok(f) = fs::OpenOptions::new().write(true).open(&p) {
+                let _ = f.set_modified(std::time::SystemTime::now());
+            }
+        }
+    });
+    Ok(Presence { path, stop, hb: Some(hb) })
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.hb.take() {
+            h.thread().unpark();
+            let _ = h.join();
+        }
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// The eligible alive worker with the most memory (ties: smallest name), or None when no worker registered.
+pub fn elected(run: &Path, stale: u64) -> Option<String> {
+    let mut best: Option<(u64, String)> = None;
+    for e in fs::read_dir(run.join("workers")).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let fresh = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() < stale);
+        let body = fs::read_to_string(e.path()).unwrap_or_default();
+        let field = |k: &str| body.lines().find_map(|l| l.strip_prefix(k)).map(str::to_owned);
+        let (Some(mem), skip) = (field("mem=").and_then(|v| v.parse::<u64>().ok()), field("skip=")) else { continue };
+        if !fresh || skip.as_deref() == Some("1") {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(m, n)| mem > *m || (mem == *m && name < *n)) {
+            best = Some((mem, name));
+        }
+    }
+    best.map(|(_, n)| n)
+}
+
+/// Single-task stage: run it here when this worker is the elected one (or nobody registered), else wait. The election
+/// is repeated while waiting, so the next largest worker takes over when the elected one dies.
+fn single<T: Task>(run: &Path, stage: &str, t: T, o: &RunOpts, log: &Arc<Log>) -> Result<(), String> {
+    if o.skip_single {
+        return wait_done(stage, &t, o, log);
+    }
+    let me = worker_name();
+    let mut waiting = None;
+    loop {
+        match elected(run, o.stale) {
+            Some(w) if w != me && !t.is_done() => {
+                if !o.wait {
+                    return Err(format!("{stage}: elected worker is {w} (--no-wait)"));
+                }
+                if waiting.as_ref() != Some(&w) {
+                    log.say(&format!("{stage}: {w} offers the most memory, waiting for it"));
+                    waiting = Some(w);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(o.poll.max(1)));
+            }
+            _ => return run_stage(run, stage, &[t], o, 1, log),
+        }
+    }
+}
+
 fn per_map<T, F: Fn(usize) -> T>(plan: &Arc<Plan>, f: F) -> Vec<T> {
     (0..plan.maps.len()).map(f).collect()
 }
@@ -5145,29 +5253,15 @@ pub fn stage(run: &Path, name: &str, o: &RunOpts, log: &Arc<Log>) -> Result<(), 
     let p = &plan;
     let sl = |d: usize| o.slots.unwrap_or(d);
     match name {
-        "map" => run_stage(run, name, &per_map(p, |t| MapTask { plan: p.clone(), t }), o, sl(4), log),
+        "map" => run_stage(run, name, &per_map(p, |t| MapTask { plan: p.clone(), t }), o, o.slots.unwrap_or_else(|| map_slots(p, o.threads, crate::guard::mem_limit())), log),
         "bucket" => run_stage(run, name, &per_part(p, |q| BucketTask { plan: p.clone(), q }), o, sl(8), log),
         "need" => run_stage(run, name, &per_part(p, |v| NeedTask { plan: p.clone(), v }), o, sl(8), log),
         "gather" => run_stage(run, name, &per_map(p, |t| GatherTask { plan: p.clone(), t }), o, sl(8), log),
         "verify" => run_stage(run, name, &per_part(p, |v| VerifyTask { plan: p.clone(), v }), o, sl(8), log),
-        "cluster" => {
-            let t = ClusterTask { plan: p.clone() };
-            if o.skip_single {
-                wait_done(name, &t, o, log)
-            } else {
-                run_stage(run, name, &[t], o, 1, log)
-            }
-        }
+        "cluster" => single(run, name, ClusterTask { plan: p.clone() }, o, log),
         "simgather" => run_stage(run, name, &per_map(p, |t| SimGatherTask { plan: p.clone(), t }), o, sl(8), log),
         "sim" => run_stage(run, name, &per_part(p, |q| SimTask { plan: p.clone(), q }), o, sl(8), log),
-        "simmerge" => {
-            let t = SimMergeTask { plan: p.clone() };
-            if o.skip_single {
-                wait_done(name, &t, o, log)
-            } else {
-                run_stage(run, name, &[t], o, 1, log)
-            }
-        }
+        "simmerge" => single(run, name, SimMergeTask { plan: p.clone() }, o, log),
         "write" => {
             let wt = write_tasks(p);
             run_stage(run, name, &wt, o, sl(16), log)?;

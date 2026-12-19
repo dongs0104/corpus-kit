@@ -131,6 +131,7 @@ def hosts(spec):
 
 
 def commands(cfg, nodes):
+    """Phases in order; the steps of one phase run at the same time."""
     root = Path(cfg["run_dir"])
     inp, stages = cfg["input"], cfg["stages"]
     ded, dec, exp = (stages[k] for k in ("dedup", "decontam", "export"))
@@ -138,54 +139,59 @@ def commands(cfg, nodes):
     run, index = root / "dedup", root / "index"
     id_col, text_col = inp["id_col"], inp["text_col"]
     if inp.get("normalize") or pool.is_file() or (id_col, text_col) != ("id", "text"):
-        yield "dedup", "normalize", [([sys.executable, WORKER, "normalize", pool, root / "pool",
-                                        id_col, text_col], nodes[0])]
+        yield [("dedup", "normalize", [([sys.executable, WORKER, "normalize", pool, root / "pool",
+                                         id_col, text_col], nodes[0])])]
         pool = root / "pool"
     threads = ["--threads", "{threads}"]
     poll = ["--poll-sec", "1"]
     options = [arg for k, v in ded.items() for arg in ("--" + k.replace("_", "-"), v)]
-    yield "dedup", "plan", [([BIN, "dedup", "plan", "--run", run, "--sources", f"pool={pool}",
-                              "--id-col", "id", *options, *threads], nodes[0])]
-    cmd = [LAUNCH, "worker", "--bin", BIN, "--run", run, *threads, "--", *poll]
-    yield "dedup", "all", [(cmd + (["--skip-single"] if i else []), n) for i, n in enumerate(nodes)]
+    yield [("dedup", "plan", [([BIN, "dedup", "plan", "--run", run, "--sources", f"pool={pool}",
+                               "--id-col", "id", *options, *threads], nodes[0])])]
+    # Every host runs every dedup stage; cluster and simmerge go to the alive worker with the most memory.
+    dedup = [LAUNCH, "worker", "--bin", BIN, "--run", run, *threads, "--", *poll]
     build = dict(dec)
     if "source_col" in inp:
         build.setdefault("source_col", inp["source_col"])
     options = [arg for k, v in build.items() for arg in ("--" + k.replace("_", "-"), v)]
-    # Every host joins the build through claim queues in index.work; the result equals a one-host build.
+    # Decontam reads only the pool, so it runs next to dedup at idle priority and takes the CPU that dedup leaves free
+    # (stage barriers, single-task stages, I/O waits). Every host joins the index build through claim queues in
+    # index.work (the result equals a one-host build), then scans.
     build = [BIN, "decontam", "build", "--input", pool, "--index", index, "--work", root / "index.work",
-             *options, *poll, *threads]
-    yield "decontam", "build", [(build, n) for n in nodes]
-    scan = [BIN, "decontam", "scan", "--row-col", "row", "--index", index, "--out", root / "scan", *poll, *threads]
-    yield "decontam", "scan", [(scan, n) for n in nodes]
+             *options, *poll, *threads, "--background"]
+    scan = [BIN, "decontam", "scan", "--row-col", "row", "--index", index, "--out", root / "scan", *poll, *threads,
+            "--background"]
+    yield [("dedup", "all", [(dedup, n) for n in nodes]),
+           ("decontam", "build+scan", [([*build, "--then", *scan], n) for n in nodes])]
     export = [BIN, "export", "--pool", pool, "--decisions", run / "out/pool", "--decontam-index",
               index, "--batch", exp.get("batch", 64), "--out", exp["out"], *poll, *threads]
     for key in ("drop_ids", "seq_guard"):
         if key in exp:
             export.extend(["--" + key.replace("_", "-"), exp[key]])
-    yield "export", "export", [(export, n) for n in nodes]
+    yield [("export", "export", [(export, n) for n in nodes])]
     if "mix" in stages:
         mix = [KIT, "mix", "plan", "--config", stages["mix"]["config"], "--out", root / "mix"]
         if stages["mix"].get("tokenize"):
             mix.append("--tokenize")
-        yield "mix", "mix", [(mix, nodes[0])]
+        yield [("mix", "mix", [(mix, nodes[0])])]
 
 
-def launch(group, jobs, threads, dry):
+def launch(groups, threads, dry):
+    """Start every job of every (folder, jobs) group, then wait for all; one failure stops them all."""
     processes = {}
-    if not dry:
-        group.mkdir(parents=True)
     try:
-        for i, (args, (name, local)) in enumerate(jobs):
-            marker = group / f"{i}.json"
-            cmd = list(map(str, [sys.executable, WORKER, marker, name, threads, *args]))
-            if not local:
-                cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", name, shlex.join(cmd)]
-            print(group.name, name, shlex.join(cmd) if dry else f"log {marker.with_suffix('.log')}", flush=True)
+        for group, jobs in groups:
             if not dry:
-                with marker.with_suffix(".log").open("w") as log:
-                    processes[subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
-                                               stdin=subprocess.DEVNULL)] = marker
+                group.mkdir(parents=True)
+            for i, (args, (name, local)) in enumerate(jobs):
+                marker = group / f"{i}.json"
+                cmd = list(map(str, [sys.executable, WORKER, marker, name, threads, *args]))
+                if not local:
+                    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", name, shlex.join(cmd)]
+                print(group.name, name, shlex.join(cmd) if dry else f"log {marker.with_suffix('.log')}", flush=True)
+                if not dry:
+                    with marker.with_suffix(".log").open("w") as log:
+                        processes[subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                                   stdin=subprocess.DEVNULL)] = marker
         while processes:
             for p, marker in list(processes.items()):
                 if p.poll() is None:
@@ -197,7 +203,8 @@ def launch(group, jobs, threads, dry):
                 time.sleep(.1)
     finally:
         if processes:
-            (group / "stop").touch()
+            for group in {m.parent for m in processes.values()}:
+                (group / "stop").touch()
             for p in processes:
                 try:
                     p.wait(timeout=40)
@@ -232,36 +239,38 @@ def status(root, cfg):
 def execute(cfg, root, state, nodes):
     previous = len(state["completed"])
     cache = {}
-    for stage, step, jobs in commands(cfg, nodes):
-        if stage in state["completed"]:
-            continue
-        if step in ("normalize", "plan") and (root / "dedup/plan.json").exists():
-            continue
-        if step == "build" and (root / "index/index.json").exists():
-            continue
-        if step == "mix" and (root / "mix/training-plan.json").exists():
-            state["completed"].append(stage)
-        else:
-            group = root / "attempts" / stage / f"{time.time_ns()}-{step}"
-            if step == "build":
+    for phase in commands(cfg, nodes):
+        steps, done = [], len(state["completed"])
+        for stage, step, jobs in phase:
+            if stage in state["completed"]:
+                continue
+            if step in ("normalize", "plan") and (root / "dedup/plan.json").exists():
+                continue
+            if step == "mix" and (root / "mix/training-plan.json").exists():
+                state["completed"].append(stage)
+                continue
+            steps.append((stage, step, jobs))
+        if steps:
+            stamp = time.time_ns()
+            groups = [(root / "attempts" / stage / f"{stamp}-{step}", jobs) for stage, step, jobs in steps]
+            if any(step == "build+scan" for _, step, _ in steps):
                 # The head lock excludes another live builder, even on resume.
                 lock = root / "build.lock"
                 if lock.exists():
                     lock.rmdir()
                 lock.mkdir()
                 try:
-                    if (root / "index").exists():
+                    if (root / "index").exists() and not (root / "index/index.json").exists():
                         (root / "index").rename(root / f"incomplete-{time.time_ns()}")
-                    launch(group, jobs, cfg["threads"], False)
+                    launch(groups, cfg["threads"], False)
                 finally:
                     lock.rmdir()
             else:
-                launch(group, jobs, cfg["threads"], False)
-            if step in ("normalize", "plan", "build"):
-                continue
-            state["completed"].append(stage)
-        atomic(root / "state.json", json.dumps(state))
-        record(cfg, state, cache)
+                launch(groups, cfg["threads"], False)
+            state["completed"].extend(stage for stage, step, _ in steps if step not in ("normalize", "plan"))
+        if len(state["completed"]) > done:
+            atomic(root / "state.json", json.dumps(state))
+            record(cfg, state, cache)
     if len(state["completed"]) == previous:
         record(cfg, state)
 
@@ -270,8 +279,8 @@ def run(args):
     cfg = config(args.config.resolve())
     root = Path(cfg["run_dir"])
     if args.action == "plan":
-        for stage, step, jobs in commands(cfg, hosts(cfg["hosts"])):
-            launch(root / "attempts" / stage / step, jobs, cfg["threads"], True)
+        for phase in commands(cfg, hosts(cfg["hosts"])):
+            launch([(root / "attempts" / stage / step, jobs) for stage, step, jobs in phase], cfg["threads"], True)
         return
     if args.action == "status":
         status(root, cfg)

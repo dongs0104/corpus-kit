@@ -15,8 +15,10 @@
 //!       [--work DIR [--slots 4] [--stale-sec 600] [--heartbeat-sec 30] [--poll-sec 5]]   (cooperative build: run the same
 //!       command on any number of hosts that share DIR; identical output to a one-process build)
 //!   tierdata-rs decontam scan --index DIR --out DIR [--threads 16] [--slots 8] [--no-wait] [--row-col NAME]
+//!       (build and scan: [--background] = SCHED_IDLE, nice 19, idle I/O: only CPU other work leaves free)
 //!
 //!   tierdata-rs dedup <plan|all|STAGE|status|locate> --run <dir> [--threads 48] [--slots S]
+//!       (map default slots: enough tasks for one row group per thread, at least 4, at most one per 3 GiB)
 //!       STAGE: map bucket need gather verify cluster simgather sim simmerge write summary (all = plan if missing, then every stage)
 //!       plan: --sources name=glob,name:textcol=glob,... (earlier = higher priority) [--text-col text] [--limit-rows N (per source)]
 //!             [--partitions 256] [--rg-per-task K] [--files-per-task F (one map task = up to F consecutive whole files of a
@@ -44,7 +46,8 @@
 //!              not in RUN are new; earlier labels stay and only new docs are written) [--redecide (decide all clusters again,
 //!              write every file)]]
 //!       queue options: [--stale-sec 600] [--heartbeat-sec 30] [--shard i/N] [--max-tasks M] [--no-wait] [--poll-sec 30]
-//!                      [--skip-single (wait for cluster/simmerge instead of running them)]
+//!                      [--skip-single (never run cluster/simmerge here; by default the alive worker with the
+//!                      most memory runs them, see run/workers)]
 //!       background (next to GPU jobs): [--background (SCHED_IDLE, nice 19, idle I/O; pause at CPU pressure > --cpu-psi-hi 20 %
 //!                      until < --cpu-psi-lo 5 % for --resume-sec 30, or memory pressure > --mem-psi-hi 10 %; stop cleanly
 //!                      when available memory < --min-avail-gb (10% of the host/pod memory limit, at most 64))] [--max-rss-gb G (stop when this process passes G)]
@@ -329,7 +332,9 @@ fn dedup_main(argv: &[String]) {
     let bg = m.contains_key("background");
     // background: lowest priority before any thread exists (threads inherit SCHED_IDLE)
     let prio_msg = if bg { Some(guard::lower_priority()) } else { None };
-    rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().unwrap();
+    // 64 MiB stacks (address space; only touched pages cost memory): with ~100 threads, work stealing nests joins of
+    // the parallel sort in cluster on one stack, and the 2 MiB default overflowed on a 35-billion-row run
+    rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(64 << 20).build_global().unwrap();
     let run = PathBuf::from(req(&m, "run"));
     let gopts = guard_options(&m, bg, prio_msg);
     let o = dedup::RunOpts {
@@ -451,11 +456,13 @@ fn dedup_main(argv: &[String]) {
             if !run.join("plan.json").exists() {
                 plan(&m)?;
             }
+            let _presence = dedup::register(&run, &o)?;
             for s in dedup::STAGES.iter().copied().chain(["summary"]) {
                 dedup::stage(&run, s, &o, &log)?;
             }
             Ok(())
         })(),
+        s @ ("cluster" | "simmerge") => dedup::register(&run, &o).and_then(|_presence| dedup::stage(&run, s, &o, &log)),
         s => dedup::stage(&run, s, &o, &log),
     };
     if let Err(e) = res {
