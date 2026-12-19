@@ -101,10 +101,17 @@ Run the command once on the head. `plan` prints every invocation without creatin
 The supervisor substitutes `{threads}` on each host. Set `threads` to a positive integer per worker or
 leave it at `auto` for the smaller of CPU affinity and the cgroup v2 cpu.max quota, minus four, minimum one.
 
-The first local worker (otherwise the first listed worker) plans dedup and handles cluster and simmerge.
-All workers share the dedup, index build, scan and export queues. The index build splits into
-claim-queue stages under `run_dir/index.work` (Bloom, per-chunk source row counts, per-chunk DF samples,
-one merge) and writes the same bytes as a one-host build; a worker can join or die at any point.
+The first local worker (otherwise the first listed worker) plans dedup. Every worker registers in
+`run_dir/dedup/workers` with its memory limit (the smaller of MemTotal and cgroup memory.max), and the alive worker
+with the most memory runs the single-task stages cluster and simmerge; if it dies, the next largest takes over.
+Dedup and decontamination run at the same time: decontamination reads only the pool, so each host starts the index
+build and then the scan next to its dedup worker at idle priority (`--background`: SCHED_IDLE, nice 19), where they
+take only the CPU dedup leaves free (stage barriers, single-task stages, I/O waits). When the cgroup CPU quota is
+smaller than the CPUs a worker may use, every job of the host keeps to the first quota-many CPUs, so idle work
+cannot spend quota that dedup needs. All workers share the dedup, index build, scan and export queues. The index
+build splits into claim-queue stages under `run_dir/index.work` (Bloom, per-chunk source row counts, per-chunk DF
+samples, one merge) and writes the same bytes as a one-host build; a worker can join or die at any point.
+Export starts when both are done. Workers run without core files.
 The head waits at each step. Failure or SIGTERM requests a stop through the shared attempt directory.
 Workers signal their process groups and allow 30 seconds to exit.
 `status` shows attempts, latest worker log lines, dedup queue progress and completed scan files and export batches.

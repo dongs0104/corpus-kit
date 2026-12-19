@@ -404,7 +404,11 @@ File stems must be unique within a source (they name the output files); at most 
 `--threads` = half of the host's cores by default (`--cpu-frac`, `--threads`), so GPU jobs on the same nodes keep the
 rest. The hostfile may be MPI style (`host slots=N`, only the first field is used). This host is recognised by IP
 address (`getent hosts` against `hostname -I`) and started without ssh. `cluster` and `simmerge` run on the host with
-the most memory (or `--single-host`); the other workers get `--skip-single` and wait for them. Workers can join or
+the most memory (or `--single-host`); the other workers get `--skip-single` and wait for them. Without
+`--skip-single`, every `dedup all` worker registers in `RUN/workers` with its memory limit (`TIERDATA_MEM_LIMIT`
+bytes overrides it) and the alive worker with the most memory runs them, so they never land on a small host by start
+order. Map runs enough tasks at once to give every thread a row group (at least 4, at most one per 3 GiB of memory)
+unless `--slots` is given. Workers can join or
 leave at any time; a dead worker's claims are retaken after `--stale-sec` (600 s). Plan first (once), and keep the
 binary, inputs and run directory at the same paths on every host. `dedup_multinode.sh status --run RUN [--hosts ...]`
 prints tasks done / claimed / stale per stage and whether the launched workers are alive; `stop` stops them.
