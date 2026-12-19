@@ -407,7 +407,7 @@ address (`getent hosts` against `hostname -I`) and started without ssh. `cluster
 the most memory (or `--single-host`); the other workers get `--skip-single` and wait for them. Without
 `--skip-single`, every `dedup all` worker registers in `RUN/workers` with its memory limit (`TIERDATA_MEM_LIMIT`
 bytes overrides it) and the alive worker with the most memory runs them, so they never land on a small host by start
-order. Map runs enough tasks at once to give every thread a row group (at least 4, at most one per 3 GiB of memory)
+order. Map runs enough tasks at once for two row groups per thread (at least 4, at most one per 2 GiB of memory)
 unless `--slots` is given. Workers can join or
 leave at any time; a dead worker's claims are retaken after `--stale-sec` (600 s). Plan first (once), and keep the
 binary, inputs and run directory at the same paths on every host. `dedup_multinode.sh status --run RUN [--hosts ...]`

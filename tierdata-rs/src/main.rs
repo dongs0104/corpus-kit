@@ -18,7 +18,7 @@
 //!       (build and scan: [--background] = SCHED_IDLE, nice 19, idle I/O: only CPU other work leaves free)
 //!
 //!   tierdata-rs dedup <plan|all|STAGE|status|locate> --run <dir> [--threads 48] [--slots S]
-//!       (map default slots: enough tasks for one row group per thread, at least 4, at most one per 3 GiB)
+//!       (map default slots: enough tasks for two row groups per thread, at least 4, at most one per 2 GiB)
 //!       STAGE: map bucket need gather verify cluster simgather sim simmerge write summary (all = plan if missing, then every stage)
 //!       plan: --sources name=glob,name:textcol=glob,... (earlier = higher priority) [--text-col text] [--limit-rows N (per source)]
 //!             [--partitions 256] [--rg-per-task K] [--files-per-task F (one map task = up to F consecutive whole files of a

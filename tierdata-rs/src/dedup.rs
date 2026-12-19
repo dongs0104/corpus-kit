@@ -5133,15 +5133,16 @@ fn wait_done<T: Task>(stage: &str, t: &T, o: &RunOpts, log: &Arc<Log>) -> Result
 }
 
 /// Map slots when --slots is not given. A map task runs its row groups in parallel, so a fixed 4 tasks left most threads
-/// idle on wide hosts (Marin-size files have about 11 row groups: 44 busy threads out of 102). Run enough tasks to give
-/// every thread a row group, at least 4, and at most one per 3 GiB of the memory limit (peak RSS was about 2.4 GB per
-/// running task).
+/// idle on wide hosts (Marin-size files have about 11 row groups: 44 busy threads out of 102). Run enough tasks for two
+/// row groups per thread (reads and task tails leave gaps otherwise), at least 4, at most one per 2 GiB of the memory
+/// limit. Measured on a 106-CPU pod, 500 files of 128k rows, 102 threads: 4 slots 706 s, 10 slots 499 s, 20 slots 442 s
+/// (peak RSS 4.9, 7.6, 9.8 GB).
 pub fn map_slots(plan: &Plan, threads: usize, mem: u64) -> usize {
     let n = plan.maps.len().max(1);
     let units: usize = (0..plan.maps.len()).map(|t| plan.segs(t).iter().map(|s| s.2 - s.1).sum::<usize>()).sum();
     let per = (units / n).max(1);
-    let by_mem = (mem / (3 << 30)).max(1) as usize;
-    threads.div_ceil(per).max(4).min(by_mem)
+    let by_mem = (mem / (2 << 30)).max(1) as usize;
+    (2 * threads).div_ceil(per).max(4).min(by_mem)
 }
 
 /// Memory this worker offers for single-task stages: TIERDATA_MEM_LIMIT (bytes) if set, else min(MemTotal, cgroup memory.max).
